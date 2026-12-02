@@ -6,7 +6,7 @@ tags:
   - golang
   - cli
   - spec
-status: 実装中（MVP）
+status: コア機能実装済み（Phase 2）
 ---
 
 # anim-runner 要件定義・基本仕様書 (v2.2)
@@ -170,8 +170,8 @@ anim-runner/
 │   ├── renderer/                 # ハーフブロック（▀/▄）+ 24bit TrueColor プリベイク・ステータス合成
 │   ├── terminal/                 # TTY判定、端末サイズ取得、下部固定描画領域、端末復旧ガード
 │   ├── runner/                   # Managed Mode（PTY）と Passthrough Mode の実行・シグナル・ExitCode制御
-│   ├── config/                   # config.toml のロード、コマンド/サブコマンドマッチング（Phase 2）
-│   └── shell/                    # `anim-runner init zsh/bash` シェルフック生成（Phase 2）
+│   ├── config/                   # config.toml のロード、コマンド/サブコマンドマッチング
+│   └── shell/                    # `anim-runner init zsh/bash` シェルフック生成
 ├── docs/
 │   ├── architecture/
 │   │   └── specification.md
