@@ -1,0 +1,365 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/138nono/anim-runner/internal/renderer"
+	"github.com/138nono/anim-runner/internal/state"
+	"github.com/138nono/anim-runner/internal/terminal"
+	"github.com/creack/pty"
+)
+
+const ptyDrainTimeout = 100 * time.Millisecond
+
+// Animations bundles pre-baked animations for each lifecycle state.
+type Animations struct {
+	Running *renderer.PrebakedAnimation
+	Success *renderer.PrebakedAnimation
+	Failure *renderer.PrebakedAnimation
+}
+
+func (a Animations) forState(s state.State) *renderer.PrebakedAnimation {
+	switch s {
+	case state.Success:
+		return a.Success
+	case state.Failure:
+		return a.Failure
+	default:
+		return a.Running
+	}
+}
+
+// ManagedConfig configures Managed PTY execution.
+type ManagedConfig struct {
+	Out      io.Writer
+	TTYFD    uintptr
+	HasTTYFD bool
+	Width    int
+	Height   int
+	Timing   state.Timing
+	Anims    Animations
+}
+
+// RunManaged executes the command inside a Linux PTY while rendering
+// bottom-anchored animations and streaming child output above.
+// If PTY startup fails, it falls back to Passthrough Mode so execution is never blocked.
+func RunManaged(ctx context.Context, command string, args []string, cfg ManagedConfig, fallbackIO PassthroughIO) int {
+	out := cfg.Out
+	if out == nil {
+		out = os.Stdout
+	}
+
+	termW, termH := cfg.Width, cfg.Height
+	if cfg.HasTTYFD && terminal.IsTerminal(cfg.TTYFD) {
+		termW, termH = terminal.Size(cfg.TTYFD)
+	}
+	if termW <= 0 {
+		termW = terminal.DefaultWidth
+	}
+	if termH <= 0 {
+		termH = terminal.DefaultHeight
+	}
+
+	footerRows := 0
+	if cfg.Anims.Running != nil {
+		footerRows = cfg.Anims.Running.Rows + 1
+	}
+
+	cmd := exec.CommandContext(ctx, command, args...)
+	ptmx, err := pty.StartWithSize(cmd, computePTYSize(termW, termH, footerRows))
+	if err != nil {
+		// Fall back transparently if PTY cannot be allocated.
+		return RunPassthrough(ctx, command, args, fallbackIO)
+	}
+
+	footer := terminal.NewFooterRegion(out, termW)
+	_ = footer.Start()
+	defer footer.Restore()
+
+	cmdLabel := formatCommandLabel(command, args)
+	startTime := time.Now()
+
+	var interrupted atomic.Bool
+	sigCh := make(chan os.Signal, 4)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	interruptCh := make(chan struct{})
+	var interruptOnce sync.Once
+
+	sigDone := make(chan struct{})
+	var wg sync.WaitGroup
+
+	// Signal forwarding goroutine.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case sig := <-sigCh:
+				interrupted.Store(true)
+				interruptOnce.Do(func() { close(interruptCh) })
+				forwardSignalToChild(cmd.Process, sig)
+			case <-sigDone:
+				return
+			}
+		}
+	}()
+
+	// Window resize (SIGWINCH) goroutine when attached to a live TTY.
+	var winchCh chan os.Signal
+	if cfg.HasTTYFD && terminal.IsTerminal(cfg.TTYFD) {
+		winchCh = make(chan os.Signal, 2)
+		signal.Notify(winchCh, syscall.SIGWINCH)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-winchCh:
+					w, h := terminal.Size(cfg.TTYFD)
+					footer.SetWidth(w)
+					_ = pty.Setsize(ptmx, computePTYSize(w, h, footerRows))
+				case <-sigDone:
+					return
+				}
+			}
+		}()
+	}
+
+	// PTY output reader goroutine.
+	readDone := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer close(readDone)
+		buf := make([]byte, 4096)
+		for {
+			n, rerr := ptmx.Read(buf)
+			if n > 0 {
+				_ = footer.WriteOutput(buf[:n])
+			}
+			if rerr != nil {
+				// On Linux, closing the PTY slave raises EIO on master reads.
+				if errors.Is(rerr, io.EOF) || errors.Is(rerr, syscall.EIO) || errors.Is(rerr, os.ErrClosed) {
+					return
+				}
+				return
+			}
+		}
+	}()
+
+	// Running-state animation loop goroutine.
+	stopRunning := make(chan struct{})
+	var animWG sync.WaitGroup
+	animWG.Add(1)
+	go func() {
+		defer animWG.Done()
+		runAnimationLoop(ctx, stopRunning, interruptCh, footer, cfg.Anims.Running, state.Running, cmdLabel, startTime, 0)
+	}()
+
+	waitErr := cmd.Wait()
+	exitCode := ExitCodeFromError(waitErr)
+
+	// Drain remaining PTY output cleanly, then close ptmx so reader cannot leak.
+	select {
+	case <-readDone:
+	case <-time.After(ptyDrainTimeout):
+	}
+	_ = ptmx.Close()
+
+	// Ensure minimum running display time unless interrupted.
+	if !interrupted.Load() && ctx.Err() == nil {
+		if rem := state.RemainingMinRunning(time.Since(startTime), cfg.Timing.MinRunning); rem > 0 {
+			sleepOrCancel(ctx, rem, interruptCh)
+		}
+	}
+
+	close(stopRunning)
+	animWG.Wait()
+
+	finalState := state.FromExitCode(exitCode)
+	finalAnim := cfg.Anims.forState(finalState)
+	elapsed := time.Since(startTime)
+
+	// Play completion animation briefly unless interrupted.
+	if !interrupted.Load() && ctx.Err() == nil && cfg.Timing.FinalDisplay > 0 {
+		playCompletion(ctx, interruptCh, footer, finalAnim, finalState, cmdLabel, elapsed, exitCode, cfg.Timing.FinalDisplay)
+	}
+
+	// Leave the final static frame and status text cleanly in scrollback history.
+	finalStatus := state.FormatStatus(finalState, cmdLabel, time.Since(startTime), exitCode)
+	var finalFrame renderer.PrebakedFrame
+	if finalAnim != nil {
+		finalFrame = finalAnim.FinalFrame()
+	}
+	finalLines := renderer.ComposeLines(finalFrame, finalStatus, footer.Width())
+	footer.Finish(finalLines)
+
+	// Shut down signal/resize/reader goroutines cleanly.
+	close(sigDone)
+	signal.Stop(sigCh)
+	if winchCh != nil {
+		signal.Stop(winchCh)
+	}
+	wg.Wait()
+
+	return exitCode
+}
+
+func runAnimationLoop(
+	ctx context.Context,
+	stop <-chan struct{},
+	interrupt <-chan struct{},
+	footer *terminal.FooterRegion,
+	anim *renderer.PrebakedAnimation,
+	st state.State,
+	cmdLabel string,
+	startTime time.Time,
+	exitCode int,
+) {
+	frameIdx := 0
+	for {
+		var frame renderer.PrebakedFrame
+		delay := 100 * time.Millisecond
+		if anim != nil && len(anim.Frames) > 0 {
+			frame = anim.FrameAt(frameIdx)
+			if frame.Delay > 0 {
+				delay = frame.Delay
+			}
+			frameIdx++
+		}
+
+		status := state.FormatStatus(st, cmdLabel, time.Since(startTime), exitCode)
+		lines := renderer.ComposeLines(frame, status, footer.Width())
+		footer.RenderFooter(lines)
+
+		timer := time.NewTimer(delay)
+		select {
+		case <-stop:
+			timer.Stop()
+			return
+		case <-interrupt:
+			timer.Stop()
+			return
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func playCompletion(
+	ctx context.Context,
+	interrupt <-chan struct{},
+	footer *terminal.FooterRegion,
+	anim *renderer.PrebakedAnimation,
+	st state.State,
+	cmdLabel string,
+	elapsed time.Duration,
+	exitCode int,
+	duration time.Duration,
+) {
+	deadline := time.Now().Add(duration)
+	status := state.FormatStatus(st, cmdLabel, elapsed, exitCode)
+
+	if anim == nil || len(anim.Frames) == 0 {
+		footer.RenderFooter(renderer.ComposeLines(renderer.PrebakedFrame{}, status, footer.Width()))
+		sleepOrCancel(ctx, duration, interrupt)
+		return
+	}
+
+	frameIdx := 0
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return
+		}
+		frame := anim.FrameAt(frameIdx)
+		frameIdx++
+		footer.RenderFooter(renderer.ComposeLines(frame, status, footer.Width()))
+
+		wait := frame.Delay
+		if wait <= 0 {
+			wait = 100 * time.Millisecond
+		}
+		if wait > remaining {
+			wait = remaining
+		}
+		if !sleepOrCancel(ctx, wait, interrupt) {
+			return
+		}
+	}
+}
+
+func sleepOrCancel(ctx context.Context, d time.Duration, interrupt <-chan struct{}) bool {
+	if d <= 0 {
+		return true
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-interrupt:
+		return false
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func forwardSignalToChild(proc *os.Process, sig os.Signal) {
+	if proc == nil {
+		return
+	}
+	if sysSig, ok := sig.(syscall.Signal); ok {
+		if err := syscall.Kill(-proc.Pid, sysSig); err == nil {
+			return
+		}
+	}
+	_ = proc.Signal(sig)
+}
+
+func computePTYSize(termW, termH, footerRows int) *pty.Winsize {
+	cols := termW
+	if cols <= 0 {
+		cols = terminal.DefaultWidth
+	}
+	rows := termH - footerRows
+	if rows < 4 {
+		rows = termH
+	}
+	if rows <= 0 {
+		rows = terminal.DefaultHeight
+	}
+	return &pty.Winsize{
+		Cols: clampUint16(cols),
+		Rows: clampUint16(rows),
+	}
+}
+
+func clampUint16(v int) uint16 {
+	if v < 1 {
+		return 1
+	}
+	if v > 65535 {
+		return 65535
+	}
+	return uint16(v)
+}
+
+func formatCommandLabel(command string, args []string) string {
+	if len(args) == 0 {
+		return command
+	}
+	return command + " " + strings.Join(args, " ")
+}
