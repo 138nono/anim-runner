@@ -3,7 +3,7 @@
 `anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI アプリケーションです。  
 子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化することを目指します。
 
-> **現在のステータス**: 開発環境構築済み（アプリケーション本体は未実装）
+> **現在のステータス**: 最小 MVP 実装済み（単発実行モード・PTY/Passthrough 分離・デフォルト GIF 描画・中断復旧）
 
 ## 開発環境
 
@@ -11,7 +11,7 @@
 - **開発・実行環境**: WSL2 (Ubuntu 22.04 LTS)
 - **ターミナル**: Windows Terminal
 - **エディタ**: VS Code + Remote - WSL
-- **AI 開発ツール**: Codex CLI + Codex IDE Extension
+- **AI 開発ツール**: Antigravity + pi（ローカル LLM）
 
 ## 必要なツール
 
@@ -24,6 +24,22 @@
 | Git | `2.34.1` 以上 | ソース管理 |
 
 環境構築の詳細は [`docs/development.md`](docs/development.md) を参照してください。
+
+## 使い方（MVP）
+
+```bash
+# バイナリをビルド
+make build
+
+# 単発実行モード（任意のコマンドをラップ）
+./bin/anim-runner -- go test -v ./...
+
+# カスタム GIF や高さ（ターミナル行数）を指定
+./bin/anim-runner --height 8 --running-gif ./my.gif -- make test
+
+# アニメーションを無効化して素通し実行
+./bin/anim-runner --no-anim -- ls -la
+```
 
 ## ビルド方法
 

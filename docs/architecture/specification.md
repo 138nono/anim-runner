@@ -1,15 +1,15 @@
 ---
-title: anim-runner 要件定義・基本仕様書
-date: 2026-11-11
+title: anim-runner 要件定義・基本仕様書 (v2.2)
+date: 2026-12-02
 tags:
   - project/anim-runner
   - golang
   - cli
   - spec
-status: 設計中
+status: 実装中（MVP）
 ---
 
-# anim-runner 要件定義・基本仕様書
+# anim-runner 要件定義・基本仕様書 (v2.2)
 
 ## 1. プロジェクト概要・コンセプト
 コマンド実行中にターミナル上でGIFアニメーションを描画するGo製CLIラッパーツール。
@@ -76,8 +76,17 @@ $ go test -v ./...
   ██████████
 ```
 
-### 4.2 対話型コマンド・標準入力（Stdin）の扱い
-* 標準入力を待ち受けるコマンドや対話型サブコマンドはアニメーション対象から除外し、本物のコマンドへそのまま素通し（パススルー）する。
+### 4.2 実行モードの分離（Managed Mode / Passthrough Mode）
+実行環境の TTY 状態およびコマンド種別に応じて、以下の 2 モードを明確に分離する。
+
+1. **Managed Mode（制御実行）**
+   * 端末（TTY）接続時かつ非対話・アニメーション対象コマンド実行時に選択する。
+   * 子プロセスを **PTY（疑似端末）** 上で起動し、子プロセス側のカラー出力や進捗表示を維持しながら出力をリアルタイムに上部へ流し、最下部へ GIF アニメーションとステータスを描画する。
+   * `SIGWINCH` によるウィンドウリサイズを PTY と描画領域の双方へ同期し、`SIGINT` / `SIGTERM` を子プロセスグループへ転送する。
+   * Renderer 側の初期化・描画でエラーが発生した場合は子プロセスの実行を妨げず、Passthrough Mode へフォールバックまたは描画のみ停止して実行を継続する。
+2. **Passthrough Mode（素通し実行）**
+   * 非 TTY 環境（パイプ・リダイレクト・CI・エディタ裏実行等）、`TERM=dumb`、対話型コマンド・標準入力待ち受けコマンド、または明示的な無効化フラグ指定時に選択する。
+   * アニメーション描画・PTY 制御を一切行わず、`os/exec` で標準入出力（`Stdin` / `Stdout` / `Stderr`）をそのまま接続して実行する。
 
 ---
 
@@ -106,7 +115,7 @@ $ go test -v ./...
 
 | カテゴリ | 採用技術・仕様 | 備考・選定理由 |
 | :--- | :--- | :--- |
-| **言語・ランタイム** | Go 1.23+ | シングルバイナリ配布、ゴルーチンによる非同期I/O・描画ループ制御に最適。 |
+| **言語・ランタイム** | Go 1.27+（`go.mod` 準拠） | シングルバイナリ配布、ゴルーチンによる非同期I/O・描画ループ制御に最適。 |
 | **CLIフラグ解析** | 標準 `flag` パッケージ | 外部依存を増やさず、`init` や `--` セパレータの解析を軽量・高速に処理する。 |
 | **設定フォーマット** | TOML (`config.toml`) | 視認性が高く、コマンド別・ステート別の階層構造を直感的に記述できる。 |
 | **設定配置規約** | XDG Base Directory 準拠 | デフォルトパスは `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_HOME` 優先）。 |
@@ -120,13 +129,14 @@ TUIフレームワークは使用せず、ANSIエスケープシーケンスの�
 
 | 用途 | パッケージ名 | 種別 | ライセンス | 役割 |
 | :--- | :--- | :--- | :--- | :--- |
-| **CLI引数・実行制御** | `flag`, `os/exec`, `os/signal` | 標準 | BSD-3-Clause | フラグ解析、子プロセス起動、シグナル透過、Exit Code制御。 |
+| **CLI引数・実行制御** | `flag`, `os/exec`, `os/signal`, `syscall` | 標準 | BSD-3-Clause | フラグ解析、Passthrough 実行、シグナル転送、Exit Code制御。 |
+| **PTY 制御** | `github.com/creack/pty` | 外部 | MIT | Managed Mode における Linux PTY 起動とウィンドウサイズ同期（`SIGWINCH`）。 |
 | **GIFデコード・合成** | `image/gif`, `image/draw` | 標準 | BSD-3-Clause | GIFフレーム解析および Disposal（差分フレーム合成）処理。 |
 | **アセット同梱** | `embed` | 標準 | BSD-3-Clause | デフォルトGIFファイルをバイナリへ直接埋め込む。 |
 | **画像リサイズ** | `golang.org/x/image/draw` | 準標準 | BSD-3-Clause | ターミナル幅に合わせた画像縮小（`NearestNeighbor` / `BiLinear`）。 |
 | **TTY判定・画面幅取得** | `golang.org/x/term` | 準標準 | BSD-3-Clause | パイプ・裏実行時の自動バイパス判定（`IsTerminal`）と端末サイズ取得。 |
 | **文字幅計算** | `github.com/mattn/go-runewidth` | 外部 | MIT | 日本語や絵文字を含むステータステキストの表示セル幅計算（描画崩れ防止）。 |
-| **TOMLパーサー** | `github.com/BurntSushi/toml` | 外部 | MIT | `config.toml` の読み込みと構造体マッピング。 |
+| **TOMLパーサー** | `github.com/BurntSushi/toml` | 外部 | MIT | `config.toml` の読み込みと構造体マッピング（設定機能実装時に導入）。 |
 
 ### 7.3 OSS公開・ライセンス管理方針
 
@@ -142,32 +152,33 @@ TUIフレームワークは使用せず、ANSIエスケープシーケンスの�
 
 ## 8. ディレクトリ・パッケージ構成
 
+7 つの責務（`runner`、`terminal`、`renderer`、`animation`、`state`、`config`、`shell`）および同梱アセット（`assets`）を明確に分離する。
+
 ```text
 anim-runner/
 ├── cmd/
 │   └── anim-runner/
-│       └── main.go           # エントリポイント、標準flag解析、モード分岐、ExitCode返却
+│       └── main.go               # エントリポイント、標準flag解析、モード分岐、ExitCode返却
+├── assets/
+│   ├── embed.go                  # //go:embed によるデフォルトGIFのバイナリ同梱
+│   ├── default_running.gif       # デフォルトGIF（実行中）
+│   ├── default_success.gif       # デフォルトGIF（成功時）
+│   └── default_failure.gif       # デフォルトGIF（失敗時）
 ├── internal/
-│   ├── assets/
-│   │   ├── embed.go          # //go:embed によるデフォルトGIFのバイナリ同梱
-│   │   ├── running.gif       # デフォルトGIF（実行中）
-│   │   ├── success.gif       # デフォルトGIF（成功時）
-│   │   └── failure.gif       # デフォルトGIF（失敗時）
-│   ├── config/
-│   │   └── config.go         # config.toml のロード、コマンド/サブコマンドのマッチング判定
-│   ├── shell/
-│   │   └── init.go           # `anim-runner init zsh/bash` 用のシェル関数スクリプト出力
-│   ├── gifproc/
-│   │   ├── compositor.go     # GIFのDisposal処理・フルフレームRGBA復元
-│   │   └── resizer.go        # ターミナル文字数に合わせた画像リサイズ
-│   ├── renderer/
-│   │   └── halfblock.go      # ▀/▄ と24bit ANSIエスケープ文字列へのプリコンパイル処理
-│   ├── runner/
-│   │   └── exec.go           # os/exec ラッパー、TTY判定、パススルー実行、シグナル転送
-│   └── ui/
-│       └── loop.go           # リアルタイムログ出力と最下部アニメーションの並行描画制御
-├── .goreleaser.yaml          # クロスコンパイル・リリース自動化設定
-├── LICENSE                   # MIT License
+│   ├── state/                    # ステート定義（running/success/failure）および表示時間管理
+│   ├── animation/                # GIFデコード、Disposal合成、リサイズ
+│   ├── renderer/                 # ハーフブロック（▀/▄）+ 24bit TrueColor プリベイク・ステータス合成
+│   ├── terminal/                 # TTY判定、端末サイズ取得、下部固定描画領域、端末復旧ガード
+│   ├── runner/                   # Managed Mode（PTY）と Passthrough Mode の実行・シグナル・ExitCode制御
+│   ├── config/                   # config.toml のロード、コマンド/サブコマンドマッチング（Phase 2）
+│   └── shell/                    # `anim-runner init zsh/bash` シェルフック生成（Phase 2）
+├── docs/
+│   ├── architecture/
+│   │   └── specification.md
+│   └── development.md
+├── .github/workflows/ci.yml
+├── AGENTS.md
+├── Makefile
 ├── README.md
 ├── go.mod
 └── go.sum

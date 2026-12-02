@@ -71,7 +71,7 @@ golangci-lint config verify
 
 ### 推奨拡張機能（WSL 側にインストール）
 - **Go**（`golang.go`）
-- **Codex IDE Extension**（利用している場合）
+- **Antigravity** / 必要な開発支援拡張機能
 
 ### 推奨設定例（VS Code の User / Remote WSL Settings）
 VS Code のコマンドパレットから `Preferences: Open Remote Settings (WSL: Ubuntu) (JSON)` を開き、以下を目安に設定してください。
@@ -98,17 +98,17 @@ VS Code のコマンドパレットから `Preferences: Open Remote Settings (WS
 
 ---
 
-## 5. Codex CLI と VS Code Codex 拡張の併用
+## 5. Antigravity と pi（ローカル LLM）の併用
 
-Codex CLI と VS Code の Codex 拡張の両方で同じ WSL2 リポジトリを安全に扱うため、以下の運用を推奨します。
+Antigravity と `pi`（ローカル LLM）の両方で同じ WSL2 リポジトリを安全に扱うため、以下の運用を推奨します。
 
 1. **同一の WSL2 パスを起点にする**
-   - Codex CLI は WSL2 のシェル上で `/home/<user>/projects/anim-runner` に移動してから起動します。
-   - VS Code も Remote - WSL で同じディレクトリを開きます（Windows 側 UNC パス `\\wsl$\...` から直接開かない）。
+   - `pi` は WSL2 のシェル上で `/home/<user>/projects/anim-runner` に移動してから起動します。
+   - Antigravity / VS Code も Remote - WSL で同じディレクトリを開きます（Windows 側 UNC パス `\\wsl$\...` から直接開かない）。
 2. **`AGENTS.md` を共通ルールとして運用する**
-   - リポジトリ直下の `AGENTS.md` に設計・テスト・Git 運用ルールを集約しています。新しいルールや合意事項が生まれたら `AGENTS.md` に反映してください。
+   - リポジトリ直下の `AGENTS.md` は Antigravity と `pi` の両方で自動的に読み込まれます。新しいルールや合意事項が生まれたら `AGENTS.md` に反映してください。
 3. **同時編集の競合を避ける**
-   - Codex CLI と IDE 拡張で同時に同一ファイルを書き換えないようにし、変更の区切りごとに `git status` / `git diff` と `make check` で状態を確認します。
+   - Antigravity と `pi` で同時に同一ファイルを書き換えないようにし、変更の区切りごとに `git status` / `git diff` と `make check` で状態を確認します。
 4. **自動コミット・Push を行わない**
    - AI ツールによる変更は必ず人が差分レビューしたうえで、手動（または明示的な許可のもと）でコミット・Push します。
 
