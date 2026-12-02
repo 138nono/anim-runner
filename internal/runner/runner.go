@@ -22,6 +22,7 @@ type Options struct {
 	SuccessGIFPath   string
 	FailureGIFPath   string
 	Timing           state.Timing
+	UseCustomTiming  bool
 	IO               PassthroughIO
 	LookupEnv        func(string) (string, bool)
 }
@@ -52,7 +53,7 @@ func Run(ctx context.Context, opts Options) int {
 	}
 
 	timing := opts.Timing
-	if timing.MinRunning == 0 && timing.FinalDisplay == 0 {
+	if !opts.UseCustomTiming && timing.MinRunning == 0 && timing.FinalDisplay == 0 {
 		timing = state.DefaultTiming()
 	}
 

@@ -3,6 +3,7 @@ module github.com/138nono/anim-runner
 go 1.27.4
 
 require (
+	github.com/BurntSushi/toml v1.6.0
 	github.com/creack/pty v1.1.24
 	github.com/mattn/go-runewidth v0.0.31
 	golang.org/x/image v0.48.0

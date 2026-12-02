@@ -36,6 +36,7 @@ func RunPassthrough(ctx context.Context, command string, args []string, streams 
 	streams = streams.withDefaults()
 
 	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.Env = append(os.Environ(), "ANIM_RUNNER_ACTIVE=1")
 	cmd.Stdin = streams.Stdin
 	cmd.Stdout = streams.Stdout
 	cmd.Stderr = streams.Stderr
