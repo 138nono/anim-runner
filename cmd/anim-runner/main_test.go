@@ -2,18 +2,22 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/138nono/anim-runner/internal/config"
 )
 
 func TestParseCLI(t *testing.T) {
 	t.Run("double dash separates runner flags and child flags", func(t *testing.T) {
 		var stderr bytes.Buffer
-		cfg, err := parseCLI([]string{"--height", "8", "--no-anim", "--", "go", "test", "-v", "./..."}, &stderr)
+		cfg, err := parseCLI([]string{"--height", "8", "--no-anim", "--hook", "--", "go", "test", "-v", "./..."}, &stderr)
 		if err != nil {
 			t.Fatalf("parseCLI() error = %v", err)
 		}
-		if cfg.heightRows != 8 || !cfg.noAnim {
+		if cfg.heightRows != 8 || !cfg.heightSet || !cfg.noAnim || !cfg.hookMode {
 			t.Errorf("flags not parsed: %+v", cfg)
 		}
 		if cfg.command != "go" {
@@ -47,4 +51,77 @@ func TestParseCLI(t *testing.T) {
 			t.Errorf("version output = %q", stdout.String())
 		}
 	})
+}
+
+func TestInitSubcommand(t *testing.T) {
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte(`
+[[commands]]
+name = "go"
+subcommands = ["build", "test"]
+
+[[commands]]
+name = "make"
+`), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := runMain([]string{"init", "bash", "--config", cfgPath}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("init bash exit code = %d, stderr = %q", code, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "go() {") || !strings.Contains(out, "make() {") {
+		t.Errorf("init output missing expected functions:\n%s", out)
+	}
+
+	var badOut, badErr bytes.Buffer
+	if badCode := runMain([]string{"init", "fish"}, &badOut, &badErr); badCode != 2 {
+		t.Fatalf("init fish exit code = %d, want 2", badCode)
+	}
+}
+
+func TestMergeOptions_HookModeAndPrecedence(t *testing.T) {
+	resolvedUnmatched := config.Resolved{
+		Matched:    false,
+		Height:     7,
+		RunningGIF: "/cfg/run.gif",
+	}
+	opts := mergeOptions(cliConfig{
+		command:  "go",
+		cmdArgs:  []string{"env"},
+		hookMode: true,
+	}, resolvedUnmatched, &bytes.Buffer{}, &bytes.Buffer{})
+	if !opts.ForcePassthrough {
+		t.Errorf("unmatched command in --hook mode must force passthrough")
+	}
+
+	resolvedMatched := config.Resolved{
+		Matched:    true,
+		Height:     7,
+		RunningGIF: "/cfg/run.gif",
+		SuccessGIF: "/cfg/ok.gif",
+	}
+	opts2 := mergeOptions(cliConfig{
+		command:    "go",
+		cmdArgs:    []string{"test"},
+		hookMode:   true,
+		heightRows: 10,
+		heightSet:  true,
+		runningGIF: "/cli/run.gif",
+	}, resolvedMatched, &bytes.Buffer{}, &bytes.Buffer{})
+	if opts2.ForcePassthrough {
+		t.Errorf("matched command in --hook mode should not force passthrough")
+	}
+	if opts2.HeightRows != 10 {
+		t.Errorf("HeightRows = %d, want CLI override 10", opts2.HeightRows)
+	}
+	if opts2.RunningGIFPath != "/cli/run.gif" {
+		t.Errorf("RunningGIFPath = %q, want CLI override", opts2.RunningGIFPath)
+	}
+	if opts2.SuccessGIFPath != "/cfg/ok.gif" {
+		t.Errorf("SuccessGIFPath = %q, want config value", opts2.SuccessGIFPath)
+	}
 }

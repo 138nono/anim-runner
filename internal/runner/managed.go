@@ -76,6 +76,7 @@ func RunManaged(ctx context.Context, command string, args []string, cfg ManagedC
 	}
 
 	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.Env = append(os.Environ(), "ANIM_RUNNER_ACTIVE=1")
 	ptmx, err := pty.StartWithSize(cmd, computePTYSize(termW, termH, footerRows))
 	if err != nil {
 		// Fall back transparently if PTY cannot be allocated.
