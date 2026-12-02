@@ -3,7 +3,7 @@
 `anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI アプリケーションです。  
 子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化することを目指します。
 
-> **現在のステータス**: 最小 MVP 実装済み（単発実行モード・PTY/Passthrough 分離・デフォルト GIF 描画・中断復旧）
+> **現在のステータス**: コア機能実装済み（単発実行・透過シェルフック `init bash/zsh`・`config.toml` 設定・PTY/Passthrough 分離・デフォルト GIF 描画・中断復旧）
 
 ## 開発環境
 
@@ -25,13 +25,14 @@
 
 環境構築の詳細は [`docs/development.md`](docs/development.md) を参照してください。
 
-## 使い方（MVP）
+## 使い方
 
+### 1. 単発実行モード
 ```bash
 # バイナリをビルド
 make build
 
-# 単発実行モード（任意のコマンドをラップ）
+# 任意のコマンドをラップして実行
 ./bin/anim-runner -- go test -v ./...
 
 # カスタム GIF や高さ（ターミナル行数）を指定
@@ -40,6 +41,26 @@ make build
 # アニメーションを無効化して素通し実行
 ./bin/anim-runner --no-anim -- ls -la
 ```
+
+### 2. 透過ラッパーモード（日常利用）
+`anim-runner` を `PATH` に配置（または `--bin` で絶対パス指定）したうえで、シェル設定に 1 行追加します：
+
+```bash
+# ~/.bashrc の場合
+eval "$(anim-runner init bash)"
+
+# ~/.zshrc の場合
+eval "$(anim-runner init zsh)"
+```
+
+開発中のバイナリで試す場合：
+```bash
+eval "$(./bin/anim-runner init bash --bin "$PWD/bin/anim-runner")"
+go test -v ./...
+```
+
+### 3. 設定ファイル（`config.toml`）
+XDG Base Directory 準拠で `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_HOME` があれば優先）を読み込みます。未配置でもデフォルト設定とバイナリ同梱 GIF でそのまま動作します。設定の雛形は [`docs/config.example.toml`](docs/config.example.toml) を参照してください。
 
 ## ビルド方法
 
