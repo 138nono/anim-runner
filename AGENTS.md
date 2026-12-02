@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本ファイルは、`anim-runner` リポジトリにおける設計・実装・テスト・Git 運用のルールを定めます。人間および AI 開発ツール（Codex CLI / Codex IDE Extension 等）はこの方針に従って作業してください。
+本ファイルは、`anim-runner` リポジトリにおける設計・実装・テスト・Git 運用のルールを定めます。人間および AI 開発ツール（Antigravity / pi によるローカル LLM 等）はこの方針に従って作業してください。
 
 設計仕様の正本は [`docs/architecture/specification.md`](docs/architecture/specification.md) です。
 
@@ -20,9 +20,7 @@
 - 子プロセスの終了コード（Exit Code）と標準入出力の透過性を可能な限り維持する。
 - ターミナル復旧（カーソル再表示 `\x1b[?25h`・ANSI 属性リセット `\x1b[0m` 等）は `SIGINT` / `SIGTERM` を含めベストエフォートで確実に実装する。
 - PTY、シグナル、端末制御は Linux（WSL2 Ubuntu）固有の挙動を考慮する。
-- デフォルト GIF のバイナリ同梱（`//go:embed`）や XDG Base Directory 準拠の設定配置（`~/.config/anim-runner/config.toml`）など、[`docs/architecture/specification.md`](docs/architecture/specification.md) の要件を尊重する。
-
-> **設計書との整合に関する注記**: 現行の `docs/architecture/specification.md` には `os/exec` ベースおよび `internal/{assets,config,shell,gifproc,renderer,runner,ui}` の構成案が記載されています。PTY / Managed Mode や上記 7 責務との差分は実装前に必ず設計書側へ整理・合意し、独断で乖離させないでください。
+- デフォルト GIF のバイナリ同梱（`//go:embed`）や XDG Base Directory 準拠の設定配置（`~/.config/anim-runner/config.toml`）など、[`docs/architecture/specification.md`](docs/architecture/specification.md)（v2.2）の要件を尊重する。
 
 ## 3. テスト方針
 
