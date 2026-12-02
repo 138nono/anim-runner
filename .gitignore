@@ -1,0 +1,33 @@
+# Go build artifacts
+/anim-runner
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Go test and coverage artifacts
+*.test
+*.out
+coverage.*
+*.coverprofile
+
+# IDE local settings
+.vscode/
+.idea/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Secrets and local environment files
+.env
+.env.*
+
+# Temporary files
+*.tmp
+*.swp
+*.swo
+*~
