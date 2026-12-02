@@ -1,0 +1,197 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/138nono/anim-runner/assets"
+	"github.com/138nono/anim-runner/internal/animation"
+	"github.com/138nono/anim-runner/internal/renderer"
+	"github.com/138nono/anim-runner/internal/state"
+	"github.com/138nono/anim-runner/internal/terminal"
+)
+
+func TestSelectMode(t *testing.T) {
+	cleanEnv := func(string) (string, bool) { return "", false }
+	ciEnv := func(k string) (string, bool) {
+		if k == "CI" {
+			return "true", true
+		}
+		return "", false
+	}
+
+	tests := []struct {
+		name string
+		in   ModeInput
+		want Mode
+	}{
+		{
+			name: "interactive tty chooses managed",
+			in:   ModeInput{Command: "go", StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: cleanEnv},
+			want: ModeManaged,
+		},
+		{
+			name: "non-tty stdout chooses passthrough",
+			in:   ModeInput{Command: "go", StdoutIsTTY: false, StderrIsTTY: true, LookupEnv: cleanEnv},
+			want: ModePassthrough,
+		},
+		{
+			name: "CI env chooses passthrough",
+			in:   ModeInput{Command: "go", StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: ciEnv},
+			want: ModePassthrough,
+		},
+		{
+			name: "interactive command chooses passthrough",
+			in:   ModeInput{Command: "/usr/bin/vim", StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: cleanEnv},
+			want: ModePassthrough,
+		},
+		{
+			name: "force passthrough overrides tty",
+			in:   ModeInput{Command: "go", ForcePassthrough: true, StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: cleanEnv},
+			want: ModePassthrough,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := SelectMode(tc.in); got != tc.want {
+				t.Errorf("SelectMode() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunPassthrough_ExitCodesAndStreams(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := RunPassthrough(context.Background(), "sh", []string{"-c", "echo hello-out; echo hello-err >&2; exit 0"}, PassthroughIO{
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if strings.TrimSpace(stdout.String()) != "hello-out" {
+		t.Errorf("stdout = %q, want hello-out", stdout.String())
+	}
+	if strings.TrimSpace(stderr.String()) != "hello-err" {
+		t.Errorf("stderr = %q, want hello-err", stderr.String())
+	}
+
+	failCode := RunPassthrough(context.Background(), "sh", []string{"-c", "exit 42"}, PassthroughIO{
+		Stdout: &bytes.Buffer{},
+		Stderr: &bytes.Buffer{},
+	})
+	if failCode != 42 {
+		t.Fatalf("exit code = %d, want 42", failCode)
+	}
+
+	notFoundCode := RunPassthrough(context.Background(), "definitely-nonexistent-anim-runner-cmd", nil, PassthroughIO{
+		Stdout: &bytes.Buffer{},
+		Stderr: &bytes.Buffer{},
+	})
+	if notFoundCode != 127 {
+		t.Fatalf("missing command exit code = %d, want 127", notFoundCode)
+	}
+}
+
+func loadTestAnims(t *testing.T) Animations {
+	t.Helper()
+	opts := animation.DefaultOptions()
+	load := func(s state.State) *renderer.PrebakedAnimation {
+		seq, err := animation.DecodeBytes(assets.DefaultGIF(s), opts)
+		if err != nil {
+			t.Fatalf("DecodeBytes(%q) error = %v", s, err)
+		}
+		pre, err := renderer.Prebake(seq)
+		if err != nil {
+			t.Fatalf("Prebake(%q) error = %v", s, err)
+		}
+		return pre
+	}
+	return Animations{
+		Running: load(state.Running),
+		Success: load(state.Success),
+		Failure: load(state.Failure),
+	}
+}
+
+func TestRunManaged_PTYSuccessAndFailure(t *testing.T) {
+	anims := loadTestAnims(t)
+	fastTiming := state.Timing{
+		MinRunning:   20 * time.Millisecond,
+		FinalDisplay: 20 * time.Millisecond,
+	}
+
+	t.Run("success preserves output, final frame, and restores cursor", func(t *testing.T) {
+		var out bytes.Buffer
+		code := RunManaged(context.Background(), "sh", []string{"-c", "echo step1; echo step2"}, ManagedConfig{
+			Out:    &out,
+			Width:  80,
+			Height: 24,
+			Timing: fastTiming,
+			Anims:  anims,
+		}, PassthroughIO{Stdout: &out, Stderr: &out})
+
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		got := out.String()
+		if !strings.Contains(got, "step1") || !strings.Contains(got, "step2") {
+			t.Errorf("managed output missing child stdout: %q", got)
+		}
+		if !strings.Contains(got, "Success:") {
+			t.Errorf("managed output missing Success status: %q", got)
+		}
+		if !strings.Contains(got, terminal.ShowCursor) {
+			t.Errorf("managed output did not restore cursor")
+		}
+	})
+
+	t.Run("failure preserves non-zero exit code and renders failure status", func(t *testing.T) {
+		var out bytes.Buffer
+		code := RunManaged(context.Background(), "sh", []string{"-c", "echo boom; exit 7"}, ManagedConfig{
+			Out:    &out,
+			Width:  80,
+			Height: 24,
+			Timing: fastTiming,
+			Anims:  anims,
+		}, PassthroughIO{Stdout: &out, Stderr: &out})
+
+		if code != 7 {
+			t.Fatalf("exit code = %d, want 7", code)
+		}
+		got := out.String()
+		if !strings.Contains(got, "boom") {
+			t.Errorf("managed output missing child output: %q", got)
+		}
+		if !strings.Contains(got, "Failed (exit 7):") {
+			t.Errorf("managed output missing Failure status: %q", got)
+		}
+		if !strings.HasSuffix(got, terminal.ResetAttrs+terminal.ShowCursor) {
+			t.Errorf("managed output must end with ResetAttrs+ShowCursor")
+		}
+	})
+}
+
+func TestRun_InvalidGIFFallsBackToPassthrough(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), Options{
+		Command:        "sh",
+		Args:           []string{"-c", "echo fallback-ok; exit 3"},
+		ForceManaged:   true,
+		RunningGIFPath: "/nonexistent/path/bad.gif",
+		IO: PassthroughIO{
+			Stdout: &stdout,
+			Stderr: &stderr,
+		},
+	})
+	if code != 3 {
+		t.Fatalf("exit code = %d, want 3", code)
+	}
+	if strings.TrimSpace(stdout.String()) != "fallback-ok" {
+		t.Errorf("stdout = %q, want fallback-ok", stdout.String())
+	}
+}
