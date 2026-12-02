@@ -1,0 +1,81 @@
+package runner
+
+import (
+	"path/filepath"
+	"strings"
+
+	"github.com/138nono/anim-runner/internal/terminal"
+)
+
+// Mode represents how a child command is executed.
+type Mode int
+
+const (
+	// ModeManaged runs the child under a PTY with bottom-anchored animation rendering.
+	ModeManaged Mode = iota
+	// ModePassthrough runs the child directly with unmodified stdin/stdout/stderr.
+	ModePassthrough
+)
+
+func (m Mode) String() string {
+	switch m {
+	case ModeManaged:
+		return "managed"
+	case ModePassthrough:
+		return "passthrough"
+	default:
+		return "unknown"
+	}
+}
+
+// ModeInput provides environment and TTY signals used to choose an execution mode.
+type ModeInput struct {
+	Command          string
+	ForcePassthrough bool
+	ForceManaged     bool
+	StdoutIsTTY      bool
+	StderrIsTTY      bool
+	LookupEnv        func(string) (string, bool)
+}
+
+var interactiveCommands = map[string]struct{}{
+	"vim":    {},
+	"nvim":   {},
+	"vi":     {},
+	"nano":   {},
+	"less":   {},
+	"more":   {},
+	"man":    {},
+	"top":    {},
+	"htop":   {},
+	"ssh":    {},
+	"tmux":   {},
+	"screen": {},
+	"fzf":    {},
+}
+
+// SelectMode chooses between Managed Mode and Passthrough Mode.
+func SelectMode(in ModeInput) Mode {
+	if in.ForcePassthrough {
+		return ModePassthrough
+	}
+	if in.ForceManaged {
+		return ModeManaged
+	}
+	if terminal.ShouldBypassEnv(in.LookupEnv) {
+		return ModePassthrough
+	}
+	if !in.StdoutIsTTY || !in.StderrIsTTY {
+		return ModePassthrough
+	}
+	if isInteractiveCommand(in.Command) {
+		return ModePassthrough
+	}
+	return ModeManaged
+}
+
+func isInteractiveCommand(command string) bool {
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(command)))
+	_, ok := interactiveCommands[base]
+	return ok
+}
