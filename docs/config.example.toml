@@ -1,0 +1,43 @@
+# anim-runner 設定ファイル例
+# 配置先（XDG Base Directory 準拠）:
+#   ~/.config/anim-runner/config.toml
+#   （$XDG_CONFIG_HOME が設定されている場合は $XDG_CONFIG_HOME/anim-runner/config.toml）
+
+# 対話型コマンドなど、常にアニメーションせず素通しするコマンド名
+passthrough_commands = ["vim", "nvim", "less", "ssh"]
+
+[default]
+# アニメーションの表示高さ（ターミナル行数。1行=縦2ピクセル）
+height = 6
+# 一瞬で終わるコマンドでもチラつきを防ぐ最低表示時間（ms）
+min_running_ms = 250
+# 完了アニメーション（success / failure）の再生時間（ms）
+final_display_ms = 450
+# 空文字の場合はバイナリ同梱のデフォルトGIFを使用（~/ や config.toml からの相対パス指定可）
+running_gif = ""
+success_gif = ""
+failure_gif = ""
+
+# 透過ラッパー（`eval "$(anim-runner init bash)"`）の対象コマンドとGIF割り当て
+[[commands]]
+name = "go"
+subcommands = ["build", "test", "vet"]
+
+# 特定サブコマンドだけ別GIF・高さに上書きする例
+# [[commands]]
+# name = "go"
+# subcommands = ["test"]
+# height = 8
+# running_gif = "~/.config/anim-runner/gifs/test_running.gif"
+# success_gif = "~/.config/anim-runner/gifs/test_success.gif"
+# failure_gif = "~/.config/anim-runner/gifs/test_failure.gif"
+
+[[commands]]
+name = "docker"
+subcommands = ["build"]
+
+# 同一コマンド内の対話型サブコマンドを明示的にパススルーする例
+[[commands]]
+name = "docker"
+subcommands = ["exec", "run"]
+passthrough = true
