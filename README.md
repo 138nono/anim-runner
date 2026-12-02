@@ -1,0 +1,89 @@
+# anim-runner
+
+`anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI アプリケーションです。  
+子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化することを目指します。
+
+> **現在のステータス**: 開発環境構築済み（アプリケーション本体は未実装）
+
+## 開発環境
+
+- **ホスト OS**: Windows 11
+- **開発・実行環境**: WSL2 (Ubuntu 22.04 LTS)
+- **ターミナル**: Windows Terminal
+- **エディタ**: VS Code + Remote - WSL
+- **AI 開発ツール**: Codex CLI + Codex IDE Extension
+
+## 必要なツール
+
+| ツール | 確認済みバージョン / 要件 | 用途 |
+| :--- | :--- | :--- |
+| Go | `1.27.4`（`go.mod` に準拠） | ビルド・テスト |
+| GNU Make | `4.3`（`build-essential` に同梱） | 開発タスク実行 |
+| gcc | `11.4.0`（`build-essential` に同梱） | `go test -race`（Race Detector） |
+| golangci-lint | `v2.15.0`（v2 系） | 静的解析 |
+| Git | `2.34.1` 以上 | ソース管理 |
+
+環境構築の詳細は [`docs/development.md`](docs/development.md) を参照してください。
+
+## ビルド方法
+
+```bash
+# バイナリを bin/anim-runner にビルド
+make build
+
+# または Go コマンドで全パッケージのビルド確認
+go build ./...
+```
+
+## テスト・検証方法
+
+```bash
+# ユニットテスト
+make test
+
+# Race Detector 付きテスト
+make test-race
+
+# コードフォーマット（自動整形）
+make fmt
+
+# 静的解析（golangci-lint）
+make lint
+
+# フォーマット差分チェック + go vet + test + lint を一括実行
+make check
+
+# ビルド・カバレッジ生成物の削除
+make clean
+```
+
+## ディレクトリ構成
+
+```text
+anim-runner/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                  # GitHub Actions CI 設定
+├── docs/
+│   ├── architecture/
+│   │   └── specification.md        # 要件定義・設計仕様書
+│   └── development.md              # 開発環境構築・運用ガイド
+├── cmd/
+│   └── anim-runner/
+│       └── main.go                 # エントリポイント（最小プレースホルダー）
+├── internal/                       # 内部パッケージ配置先
+├── assets/                         # アセット配置先
+├── .gitattributes                  # 改行コード（LF）統一設定
+├── .gitignore                      # Git 除外設定
+├── .golangci.yml                   # golangci-lint (v2) 設定
+├── AGENTS.md                       # 開発・設計・Git 運用ルール
+├── Makefile                        # 開発用タスク定義
+├── README.md
+└── go.mod
+```
+
+## ドキュメント
+
+- [要件定義・設計仕様書 (`docs/architecture/specification.md`)](docs/architecture/specification.md)
+- [開発ガイド (`docs/development.md`)](docs/development.md)
+- [エージェント・開発運用ルール (`AGENTS.md`)](AGENTS.md)

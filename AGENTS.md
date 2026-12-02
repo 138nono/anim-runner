@@ -1,0 +1,50 @@
+# AGENTS.md
+
+本ファイルは、`anim-runner` リポジトリにおける設計・実装・テスト・Git 運用のルールを定めます。人間および AI 開発ツール（Codex CLI / Codex IDE Extension 等）はこの方針に従って作業してください。
+
+設計仕様の正本は [`docs/architecture/specification.md`](docs/architecture/specification.md) です。
+
+## 1. プロジェクトの基本方針
+
+- Go の標準的な設計・命名規則に従う。
+- パッケージごとの責務を明確にする。
+- 不要な抽象化や外部依存を避ける（日常コマンドのラッパーとして軽量性・高速起動を重視する）。
+- エラーを適切に処理し、握り潰さない。
+- 並行処理ではデータ競合（Data Race）とゴルーチンリークを常に考慮する。
+
+## 2. アーキテクチャ上の制約
+
+- `runner`、`terminal`、`renderer`、`animation`、`state`、`config`、`shell` の責務を分離する。
+- Managed Mode（アニメーション描画を伴う制御実行）と Passthrough Mode（非 TTY・パイプ・リダイレクト・対話型コマンド等の素通し実行）を明確に分離する。
+- Renderer の失敗によって子プロセスの実行を不必要に妨げない。
+- 子プロセスの終了コード（Exit Code）と標準入出力の透過性を可能な限り維持する。
+- ターミナル復旧（カーソル再表示 `\x1b[?25h`・ANSI 属性リセット `\x1b[0m` 等）は `SIGINT` / `SIGTERM` を含めベストエフォートで確実に実装する。
+- PTY、シグナル、端末制御は Linux（WSL2 Ubuntu）固有の挙動を考慮する。
+- デフォルト GIF のバイナリ同梱（`//go:embed`）や XDG Base Directory 準拠の設定配置（`~/.config/anim-runner/config.toml`）など、[`docs/architecture/specification.md`](docs/architecture/specification.md) の要件を尊重する。
+
+> **設計書との整合に関する注記**: 現行の `docs/architecture/specification.md` には `os/exec` ベースおよび `internal/{assets,config,shell,gifproc,renderer,runner,ui}` の構成案が記載されています。PTY / Managed Mode や上記 7 責務との差分は実装前に必ず設計書側へ整理・合意し、独断で乖離させないでください。
+
+## 3. テスト方針
+
+- 意味のある変更には必ずテストを追加する。
+- コミット・完了前に以下を実行する：
+  - `gofmt` を実行する（差分ゼロを確認する）。
+  - `go vet ./...` を実行する。
+  - `go test ./...` を実行する。
+  - 静的解析として `golangci-lint run`（または `make check`）を実行する。
+- 並行処理に関わる変更では `go test -race ./...`（`make test-race`）を実行する。
+- PTY とシグナル関連の挙動は Linux（WSL2 Ubuntu）環境で実機検証する。
+- Windows Terminal との互換性（TrueColor、ハーフブロック文字、スクロール・履歴維持、リサイズ、中断復旧等）をユニットテストだけで保証したと判断しない。
+
+## 4. 設計変更ルール
+
+- 設計仕様書（`docs/architecture/specification.md`）に記載されたアーキテクチャを勝手に変更しない。
+- 仕様と実装に矛盾がある場合は、実装を進める前に報告し、判断を仰ぐ。
+- アーキテクチャを変更する場合は、理由・代替案・影響範囲を提示する。
+- 承認された仕様変更は必ず設計書にも反映する。
+
+## 5. Git 運用ルール
+
+- ユーザーの許可なく `git commit` や `git push` を実行しない。
+- 既存の変更や未コミットファイルを勝手に破棄・上書きしない。
+- 小さくレビュー可能な変更単位を心がける。

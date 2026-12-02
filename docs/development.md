@@ -1,0 +1,173 @@
+# 開発環境構築・運用ガイド
+
+本ドキュメントでは、Windows 11 + WSL2 (Ubuntu) 環境で `anim-runner` を開発するための環境構築・ツール連携・日常運用の手順をまとめます。
+
+---
+
+## 1. WSL2 での開発環境構築
+
+### 作業ディレクトリの方針
+リポジトリは必ず **WSL2 の Linux ファイルシステム配下**（例：`/home/<user>/projects/anim-runner`）に配置してください。  
+`/mnt/c/...` 配下は I/O 性能が著しく低下するうえ、ファイルパーミッションや改行コードの問題が発生しやすいため使用しません。
+
+### 基本ビルドツールの導入
+`Makefile` の実行と `go test -race ./...`（CGO / Race Detector）に必要な `make` と `gcc` を導入します。
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential git curl
+```
+
+---
+
+## 2. Go のインストール
+
+Ubuntu 標準の `apt` パッケージは古いバージョンとなることが多いため、公式バイナリを `/usr/local/go` へ導入します（本リポジトリの `go.mod` に合わせたバージョン：`go1.27.4`）。
+
+```bash
+curl -LO https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
+sudo rm -rf /usr/local/go
+sudo tar -C /usr/local -xzf go1.27.4.linux-amd64.tar.gz
+rm go1.27.4.linux-amd64.tar.gz
+```
+
+`~/.bashrc`（または `~/.zshrc`）に以下を追記し、`PATH` を通します。
+
+```bash
+export PATH="/usr/local/go/bin:$(/usr/local/go/bin/go env GOPATH)/bin:$PATH"
+```
+
+反映と確認：
+
+```bash
+source ~/.bashrc
+go version
+```
+
+---
+
+## 3. `golangci-lint` のインストール
+
+本リポジトリの `.golangci.yml` は **golangci-lint v2 スキーマ（`version: "2"`）** を採用しており、CI（`.github/workflows/ci.yml`）では `v2.15` 系を使用しています。ローカルも同一メジャー・マイナーバージョンを揃えてください。
+
+```bash
+curl -sSfL https://golangci-lint.run/install.sh | sh -s -- -b "$(go env GOPATH)/bin" v2.15.0
+golangci-lint --version
+```
+
+設定ファイル自体のスキーマ検証は以下で実行できます：
+
+```bash
+golangci-lint config verify
+```
+
+---
+
+## 4. VS Code との連携（Remote - WSL）
+
+### 基本方針
+- `.vscode/` は `.gitignore` で除外しており、個人のローカル設定はリポジトリへコミットしません。
+- VS Code は Windows 側から起動し、**Remote - WSL** 拡張機能で WSL2 内の `/home/<user>/projects/anim-runner` を開いて作業します（WSL2 ターミナルから `code .` で開くのが確実です）。
+
+### 推奨拡張機能（WSL 側にインストール）
+- **Go**（`golang.go`）
+- **Codex IDE Extension**（利用している場合）
+
+### 推奨設定例（VS Code の User / Remote WSL Settings）
+VS Code のコマンドパレットから `Preferences: Open Remote Settings (WSL: Ubuntu) (JSON)` を開き、以下を目安に設定してください。
+
+```json
+{
+  "go.formatTool": "gofmt",
+  "go.useLanguageServer": true,
+  "go.lintTool": "golangci-lint",
+  "go.lintOnSave": "package",
+  "go.testFlags": ["-v"],
+  "editor.formatOnSave": true,
+  "[go]": {
+    "editor.defaultFormatter": "golang.go",
+    "editor.codeActionsOnSave": {
+      "source.organizeImports": "explicit"
+    }
+  },
+  "files.eol": "\n"
+}
+```
+
+これにより、保存時の自動 `gofmt` 適用、コードレンズからのテスト実行（`run test` / `debug test`）、改行コード LF の統一が有効になります。
+
+---
+
+## 5. Codex CLI と VS Code Codex 拡張の併用
+
+Codex CLI と VS Code の Codex 拡張の両方で同じ WSL2 リポジトリを安全に扱うため、以下の運用を推奨します。
+
+1. **同一の WSL2 パスを起点にする**
+   - Codex CLI は WSL2 のシェル上で `/home/<user>/projects/anim-runner` に移動してから起動します。
+   - VS Code も Remote - WSL で同じディレクトリを開きます（Windows 側 UNC パス `\\wsl$\...` から直接開かない）。
+2. **`AGENTS.md` を共通ルールとして運用する**
+   - リポジトリ直下の `AGENTS.md` に設計・テスト・Git 運用ルールを集約しています。新しいルールや合意事項が生まれたら `AGENTS.md` に反映してください。
+3. **同時編集の競合を避ける**
+   - Codex CLI と IDE 拡張で同時に同一ファイルを書き換えないようにし、変更の区切りごとに `git status` / `git diff` と `make check` で状態を確認します。
+4. **自動コミット・Push を行わない**
+   - AI ツールによる変更は必ず人が差分レビューしたうえで、手動（または明示的な許可のもと）でコミット・Push します。
+
+---
+
+## 6. Git の基本的な運用
+
+### 初期設定・規約
+- デフォルトブランチは `main` です。
+- 改行コードは `.gitattributes`（`* text=auto eol=lf`）により LF に統一しています。
+- 変更は小さくレビュー可能な単位に分け、コミット前に必ず `make check` を通してください。
+
+### GitHub リモートリポジトリの接続
+GitHub 上で空のリポジトリ `138nono/anim-runner` を作成したあと、以下で `origin` を設定します（SSH の例）：
+
+```bash
+git remote add origin git@github.com:138nono/anim-runner.git
+# HTTPS を利用する場合:
+# git remote add origin https://github.com/138nono/anim-runner.git
+```
+
+初回コミット・Push の例：
+
+```bash
+git status
+git add .
+git commit -m "chore: initialize development environment"
+git push -u origin main
+```
+
+---
+
+## 7. Makefile の利用方法
+
+よく使う開発コマンドを `Makefile` に定義しています。
+
+| コマンド | 内容 |
+| :--- | :--- |
+| `make build` | `./cmd/anim-runner` を `bin/anim-runner` にビルド |
+| `make test` | `go test ./...` でユニットテストを実行 |
+| `make test-race` | `go test -race ./...` でデータ競合検出付きテストを実行 |
+| `make lint` | `golangci-lint run` で静的解析を実行 |
+| `make fmt` | `gofmt -w .` で全 Go ファイルをフォーマット |
+| `make check` | `gofmt` 差分チェック（差分があれば非ゼロ終了）→ `go vet ./...` → `make test` → `make lint` |
+| `make clean` | `bin/` およびカバレッジ生成物を削除 |
+
+---
+
+## 8. GitHub Actions CI
+
+`.github/workflows/ci.yml` により、`main` ブランチへの `push` およびすべての `pull_request` で自動検証が走ります。
+
+- **実行環境**: `ubuntu-latest`
+- **Go セットアップ**: `actions/setup-go@v5` にて `go-version-file: go.mod` を読み込み、依存キャッシュ（`cache: true`）を有効化
+- **実行ステップ**:
+  1. `gofmt -l .` によるフォーマット差分チェック（未フォーマットファイルがあれば非ゼロで失敗）
+  2. `go vet ./...`
+  3. `go test ./...`
+  4. `golangci/golangci-lint-action@v7`（`version: v2.15`）による静的解析
+  5. `go build ./...`
+
+PR 作成前・Push 前にローカルで `make check` と `make build`（並行処理変更時は `make test-race` も）を実行することで、CI と同等の確認ができます。
