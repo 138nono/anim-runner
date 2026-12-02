@@ -1,0 +1,149 @@
+package config
+
+import (
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/138nono/anim-runner/internal/state"
+)
+
+// Resolved holds effective runtime settings for a specific command invocation.
+type Resolved struct {
+	Matched     bool
+	Passthrough bool
+	Height      int
+	Timing      state.Timing
+	RunningGIF  string
+	SuccessGIF  string
+	FailureGIF  string
+}
+
+// Resolve computes effective settings for the given command and arguments.
+// Command-wide rules are applied first, followed by more specific subcommand rules.
+func (c *Config) Resolve(command string, args []string) Resolved {
+	if c == nil {
+		c = DefaultConfig()
+	}
+
+	res := Resolved{
+		Height:     c.Default.Height,
+		Timing:     c.defaultTiming(),
+		RunningGIF: c.resolvePath(c.Default.RunningGIF),
+		SuccessGIF: c.resolvePath(c.Default.SuccessGIF),
+		FailureGIF: c.resolvePath(c.Default.FailureGIF),
+	}
+
+	cmdBase := normalizeCommandName(command)
+	if cmdBase == "" {
+		return res
+	}
+
+	for _, pt := range c.PassthroughCommands {
+		if normalizeCommandName(pt) == cmdBase {
+			res.Passthrough = true
+			break
+		}
+	}
+
+	subcmd := firstNonFlagArg(args)
+
+	// Pass 1: command-wide rules (no subcommands filter).
+	for _, rule := range c.Commands {
+		if normalizeCommandName(rule.Name) != cmdBase || len(rule.Subcommands) > 0 {
+			continue
+		}
+		res.Matched = true
+		c.applyRule(&res, rule)
+	}
+
+	// Pass 2: subcommand-specific rules (override command-wide rules).
+	if subcmd != "" {
+		for _, rule := range c.Commands {
+			if normalizeCommandName(rule.Name) != cmdBase || len(rule.Subcommands) == 0 {
+				continue
+			}
+			if !containsFold(rule.Subcommands, subcmd) {
+				continue
+			}
+			res.Matched = true
+			c.applyRule(&res, rule)
+		}
+	}
+
+	return res
+}
+
+// HookCommandNames returns the deduplicated, sorted list of commands that should
+// be wrapped by `anim-runner init <shell>`.
+func (c *Config) HookCommandNames() []string {
+	if c == nil {
+		c = DefaultConfig()
+	}
+
+	active := make(map[string]bool)
+	for _, rule := range c.Commands {
+		name := normalizeCommandName(rule.Name)
+		if name == "" {
+			continue
+		}
+		if !rule.Passthrough {
+			active[name] = true
+		}
+	}
+
+	names := make([]string, 0, len(active))
+	for name := range active {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (c *Config) applyRule(res *Resolved, rule CommandRule) {
+	if rule.Passthrough {
+		res.Passthrough = true
+	}
+	if rule.Height > 0 {
+		res.Height = rule.Height
+	}
+	if p := c.resolvePath(rule.RunningGIF); p != "" {
+		res.RunningGIF = p
+	}
+	if p := c.resolvePath(rule.SuccessGIF); p != "" {
+		res.SuccessGIF = p
+	}
+	if p := c.resolvePath(rule.FailureGIF); p != "" {
+		res.FailureGIF = p
+	}
+}
+
+func normalizeCommandName(cmd string) string {
+	trimmed := strings.TrimSpace(cmd)
+	if trimmed == "" {
+		return ""
+	}
+	return filepath.Base(trimmed)
+}
+
+func firstNonFlagArg(args []string) string {
+	for _, arg := range args {
+		if arg == "--" {
+			return ""
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		return arg
+	}
+	return ""
+}
+
+func containsFold(items []string, target string) bool {
+	for _, item := range items {
+		if strings.EqualFold(strings.TrimSpace(item), target) {
+			return true
+		}
+	}
+	return false
+}

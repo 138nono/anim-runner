@@ -1,0 +1,178 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/138nono/anim-runner/internal/animation"
+	"github.com/138nono/anim-runner/internal/state"
+	"github.com/BurntSushi/toml"
+)
+
+// Config represents the user configuration loaded from config.toml.
+type Config struct {
+	Default             Defaults      `toml:"default"`
+	PassthroughCommands []string      `toml:"passthrough_commands"`
+	Commands            []CommandRule `toml:"commands"`
+
+	baseDir string
+	homeDir string
+}
+
+// Defaults defines fallback animation and timing settings.
+type Defaults struct {
+	Height         int    `toml:"height"`
+	MinRunningMS   *int   `toml:"min_running_ms"`
+	FinalDisplayMS *int   `toml:"final_display_ms"`
+	RunningGIF     string `toml:"running_gif"`
+	SuccessGIF     string `toml:"success_gif"`
+	FailureGIF     string `toml:"failure_gif"`
+}
+
+// CommandRule binds a command (and optional subcommands) to specific GIFs or passthrough behavior.
+type CommandRule struct {
+	Name        string   `toml:"name"`
+	Subcommands []string `toml:"subcommands"`
+	Passthrough bool     `toml:"passthrough"`
+	Height      int      `toml:"height"`
+	RunningGIF  string   `toml:"running_gif"`
+	SuccessGIF  string   `toml:"success_gif"`
+	FailureGIF  string   `toml:"failure_gif"`
+}
+
+// DefaultPath returns the XDG Base Directory compliant config path:
+// $XDG_CONFIG_HOME/anim-runner/config.toml or ~/.config/anim-runner/config.toml.
+func DefaultPath(lookupEnv func(string) (string, bool), homeDir func() (string, error)) (string, error) {
+	if lookupEnv == nil {
+		lookupEnv = os.LookupEnv
+	}
+	if homeDir == nil {
+		homeDir = os.UserHomeDir
+	}
+
+	if xdg, ok := lookupEnv("XDG_CONFIG_HOME"); ok && strings.TrimSpace(xdg) != "" {
+		return filepath.Join(strings.TrimSpace(xdg), "anim-runner", "config.toml"), nil
+	}
+
+	home, err := homeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory: %w", err)
+	}
+	return filepath.Join(home, ".config", "anim-runner", "config.toml"), nil
+}
+
+// DefaultConfig returns a ready-to-use configuration when no config.toml is present.
+func DefaultConfig() *Config {
+	minRun := int(state.DefaultMinRunningDuration / time.Millisecond)
+	finalDisp := int(state.DefaultFinalDisplayDuration / time.Millisecond)
+	home, _ := os.UserHomeDir()
+
+	return &Config{
+		Default: Defaults{
+			Height:         animation.DefaultTargetRows,
+			MinRunningMS:   &minRun,
+			FinalDisplayMS: &finalDisp,
+		},
+		Commands: []CommandRule{
+			{
+				Name:        "go",
+				Subcommands: []string{"build", "test", "vet"},
+			},
+			{
+				Name:        "docker",
+				Subcommands: []string{"build"},
+			},
+		},
+		homeDir: home,
+	}
+}
+
+// Load reads config.toml from path. If path is empty, it checks DefaultPath and
+// returns DefaultConfig cleanly when the default config file does not exist.
+func Load(path string) (*Config, error) {
+	explicit := strings.TrimSpace(path) != ""
+	target := strings.TrimSpace(path)
+	if !explicit {
+		var err error
+		target, err = DefaultPath(os.LookupEnv, os.UserHomeDir)
+		if err != nil {
+			return DefaultConfig(), nil
+		}
+	}
+
+	data, err := os.ReadFile(target)
+	if err != nil {
+		if !explicit && errors.Is(err, os.ErrNotExist) {
+			return DefaultConfig(), nil
+		}
+		return nil, fmt.Errorf("read config %q: %w", target, err)
+	}
+
+	cfg, err := Parse(data, filepath.Dir(target))
+	if err != nil {
+		return nil, fmt.Errorf("parse config %q: %w", target, err)
+	}
+	return cfg, nil
+}
+
+// Parse decodes TOML bytes into a normalized Config rooted at baseDir.
+func Parse(data []byte, baseDir string) (*Config, error) {
+	var cfg Config
+	if _, err := toml.Decode(string(data), &cfg); err != nil {
+		return nil, err
+	}
+
+	home, _ := os.UserHomeDir()
+	cfg.baseDir = baseDir
+	cfg.homeDir = home
+
+	if cfg.Default.Height <= 0 {
+		cfg.Default.Height = animation.DefaultTargetRows
+	}
+	if cfg.Default.MinRunningMS == nil {
+		v := int(state.DefaultMinRunningDuration / time.Millisecond)
+		cfg.Default.MinRunningMS = &v
+	}
+	if cfg.Default.FinalDisplayMS == nil {
+		v := int(state.DefaultFinalDisplayDuration / time.Millisecond)
+		cfg.Default.FinalDisplayMS = &v
+	}
+	if len(cfg.Commands) == 0 {
+		cfg.Commands = DefaultConfig().Commands
+	}
+
+	return &cfg, nil
+}
+
+func (c *Config) resolvePath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return ""
+	}
+	if strings.HasPrefix(p, "~/") && c.homeDir != "" {
+		return filepath.Join(c.homeDir, p[2:])
+	}
+	if filepath.IsAbs(p) || c.baseDir == "" {
+		return p
+	}
+	return filepath.Join(c.baseDir, p)
+}
+
+func (c *Config) defaultTiming() state.Timing {
+	minMS := int(state.DefaultMinRunningDuration / time.Millisecond)
+	finalMS := int(state.DefaultFinalDisplayDuration / time.Millisecond)
+	if c.Default.MinRunningMS != nil {
+		minMS = max(0, *c.Default.MinRunningMS)
+	}
+	if c.Default.FinalDisplayMS != nil {
+		finalMS = max(0, *c.Default.FinalDisplayMS)
+	}
+	return state.Timing{
+		MinRunning:   time.Duration(minMS) * time.Millisecond,
+		FinalDisplay: time.Duration(finalMS) * time.Millisecond,
+	}
+}
