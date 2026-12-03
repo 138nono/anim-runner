@@ -32,6 +32,8 @@ subcommands = ["build", "test", "vet"]
 # success_gif = "~/.config/anim-runner/gifs/test_success.gif"
 # failure_gif = "~/.config/anim-runner/gifs/test_failure.gif"
 
+# BuildKit のマルチライン進捗表示がフッターと干渉する場合は
+# `BUILDKIT_PROGRESS=plain docker build ...` での利用を推奨します。
 [[commands]]
 name = "docker"
 subcommands = ["build"]

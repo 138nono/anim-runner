@@ -100,24 +100,42 @@ make clean
 anim-runner/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml                  # GitHub Actions CI 設定
-├── docs/
-│   ├── architecture/
-│   │   └── specification.md        # 要件定義・設計仕様書
-│   └── development.md              # 開発環境構築・運用ガイド
+│       └── ci.yml                  # GitHub Actions CI 設定（fmt / vet / test -race / lint / build）
+├── assets/
+│   ├── embed.go                    # //go:embed によるデフォルト GIF 同梱
+│   ├── default_running.gif         # オリジナルドット絵 GIF（実行中）
+│   ├── default_success.gif         # オリジナルドット絵 GIF（成功時）
+│   └── default_failure.gif         # オリジナルドット絵 GIF（失敗時）
 ├── cmd/
 │   └── anim-runner/
-│       └── main.go                 # エントリポイント（最小プレースホルダー）
-├── internal/                       # 内部パッケージ配置先
-├── assets/                         # アセット配置先
+│       └── main.go                 # CLI エントリポイント（単発実行 / init bash|zsh / --hook）
+├── internal/
+│   ├── animation/                  # GIF デコード・Disposal 合成・リサイズ
+│   ├── config/                     # XDG 準拠 config.toml ロード・コマンド/サブコマンドマッチング
+│   ├── renderer/                   # ハーフブロック（▀/▄）+ 24bit TrueColor プリベイク・レイアウト
+│   ├── runner/                     # Managed Mode（PTY）と Passthrough Mode の実行・シグナル制御
+│   ├── shell/                      # bash / zsh 透過シェルフック生成
+│   ├── state/                      # 実行ステート（running / success / failure）と表示時間管理
+│   └── terminal/                   # TTY 判定・下部固定描画領域（FooterRegion）・端末復旧ガード
+├── docs/
+│   ├── architecture/
+│   │   └── specification.md        # 要件定義・設計仕様書（v2.2）
+│   ├── config.example.toml         # config.toml の設定テンプレート
+│   └── development.md              # 開発環境構築・運用ガイド
 ├── .gitattributes                  # 改行コード（LF）統一設定
 ├── .gitignore                      # Git 除外設定
 ├── .golangci.yml                   # golangci-lint (v2) 設定
 ├── AGENTS.md                       # 開発・設計・Git 運用ルール
+├── LICENSE                         # MIT License（ソースコードおよび同梱 GIF アセット）
 ├── Makefile                        # 開発用タスク定義
 ├── README.md
-└── go.mod
+├── go.mod
+└── go.sum
 ```
+
+## ライセンス
+
+本プロジェクトのソースコードおよびバイナリ同梱のオリジナルドット絵 GIF アセット（`assets/default_*.gif`）は、いずれも [MIT License](LICENSE) のもとで提供されます。
 
 ## ドキュメント
 
