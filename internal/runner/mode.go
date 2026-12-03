@@ -33,6 +33,7 @@ type ModeInput struct {
 	Command          string
 	ForcePassthrough bool
 	ForceManaged     bool
+	StdinIsTTY       bool
 	StdoutIsTTY      bool
 	StderrIsTTY      bool
 	LookupEnv        func(string) (string, bool)
@@ -65,7 +66,7 @@ func SelectMode(in ModeInput) Mode {
 	if terminal.ShouldBypassEnv(in.LookupEnv) {
 		return ModePassthrough
 	}
-	if !in.StdoutIsTTY || !in.StderrIsTTY {
+	if !in.StdinIsTTY || !in.StdoutIsTTY || !in.StderrIsTTY {
 		return ModePassthrough
 	}
 	if isInteractiveCommand(in.Command) {

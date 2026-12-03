@@ -7,6 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
 
 	"github.com/138nono/anim-runner/internal/animation"
 	"github.com/138nono/anim-runner/internal/config"
@@ -14,7 +19,8 @@ import (
 	"github.com/138nono/anim-runner/internal/shell"
 )
 
-const version = "0.2.0"
+// version can be overridden at build time via `-ldflags "-X main.version=..."`.
+var version = "0.2.0"
 
 type cliConfig struct {
 	configPath  string
@@ -84,7 +90,7 @@ func runInitSubcommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("anim-runner init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&configPath, "config", "", "path to config.toml")
-	fs.StringVar(&binPath, "bin", "anim-runner", "anim-runner binary name or absolute path used in hooks")
+	fs.StringVar(&binPath, "bin", "anim-runner", "anim-runner binary name or path used in hooks")
 	fs.Usage = func() {
 		_, _ = fmt.Fprintln(stderr, "Usage: anim-runner init <bash|zsh> [--config <path>] [--bin <path>]")
 		fs.PrintDefaults()
@@ -116,10 +122,32 @@ func runInitSubcommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	// Convert relative --config / --bin paths to absolute paths so generated hooks
+	// continue to work after changing directories.
+	if trimmed := strings.TrimSpace(configPath); trimmed != "" {
+		absCfg, absErr := filepath.Abs(trimmed)
+		if absErr != nil {
+			_, _ = fmt.Fprintf(stderr, "anim-runner init: resolve config path: %v\n", absErr)
+			return 1
+		}
+		configPath = absCfg
+	}
+	if trimmed := strings.TrimSpace(binPath); trimmed != "" && strings.ContainsRune(trimmed, os.PathSeparator) {
+		absBin, absErr := filepath.Abs(trimmed)
+		if absErr != nil {
+			_, _ = fmt.Fprintf(stderr, "anim-runner init: resolve bin path: %v\n", absErr)
+			return 1
+		}
+		binPath = absBin
+	}
+
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "anim-runner init: %v\n", err)
 		return 1
+	}
+	for _, w := range cfg.Warnings {
+		_, _ = fmt.Fprintf(stderr, "anim-runner init: warning: %s\n", w)
 	}
 
 	script, err := shell.GenerateInitScript(shell.Options{
@@ -145,45 +173,53 @@ func splitInitArgs(args []string) (shellName string, flagArgs []string) {
 }
 
 func runMain(args []string, stdout, stderr io.Writer) int {
+	return runMainResult(args, stdout, stderr).Code
+}
+
+func runMainResult(args []string, stdout, stderr io.Writer) runner.ExitInfo {
 	if len(args) > 0 && args[0] == "init" {
-		return runInitSubcommand(args[1:], stdout, stderr)
+		return runner.ExitInfo{Code: runInitSubcommand(args[1:], stdout, stderr)}
 	}
 
 	cliCfg, err := parseCLI(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return 0
+			return runner.ExitInfo{Code: 0}
 		}
 		_, _ = fmt.Fprintf(stderr, "anim-runner: %v\n", err)
-		return 2
+		return runner.ExitInfo{Code: 2}
 	}
 
 	if cliCfg.showVersion {
 		_, _ = fmt.Fprintf(stdout, "anim-runner %s\n", version)
-		return 0
+		return runner.ExitInfo{Code: 0}
 	}
 
 	appCfg, err := config.Load(cliCfg.configPath)
 	if err != nil {
 		if cliCfg.configPath != "" && !cliCfg.hookMode {
 			_, _ = fmt.Fprintf(stderr, "anim-runner: %v\n", err)
-			return 2
+			return runner.ExitInfo{Code: 2}
 		}
 		// Never block wrapped command execution due to a broken config file.
 		_, _ = fmt.Fprintf(stderr, "anim-runner: warning: %v (falling back to defaults)\n", err)
 		if cliCfg.hookMode {
-			return runner.RunPassthrough(context.Background(), cliCfg.command, cliCfg.cmdArgs, runner.PassthroughIO{
+			return runner.RunPassthroughResult(context.Background(), cliCfg.command, cliCfg.cmdArgs, runner.PassthroughIO{
 				Stdin:  os.Stdin,
 				Stdout: stdout,
 				Stderr: stderr,
 			})
 		}
 		appCfg = config.DefaultConfig()
+	} else {
+		for _, w := range appCfg.Warnings {
+			_, _ = fmt.Fprintf(stderr, "anim-runner: warning: %s\n", w)
+		}
 	}
 
 	resolved := appCfg.Resolve(cliCfg.command, cliCfg.cmdArgs)
 	runOpts := mergeOptions(cliCfg, resolved, stdout, stderr)
-	return runner.Run(context.Background(), runOpts)
+	return runner.RunResult(context.Background(), runOpts)
 }
 
 func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.Writer) runner.Options {
@@ -229,5 +265,15 @@ func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.
 }
 
 func main() {
-	os.Exit(runMain(os.Args[1:], os.Stdout, os.Stderr))
+	res := runMainResult(os.Args[1:], os.Stdout, os.Stderr)
+	if res.Signal != 0 {
+		// Re-raise the child's terminating signal after terminal restoration so parent
+		// shells observe WIFSIGNALED (e.g. aborting `for` loops on Ctrl+C).
+		signal.Reset(res.Signal)
+		_ = syscall.Kill(os.Getpid(), res.Signal)
+		// Allow the kernel to deliver the process-directed signal before falling back
+		// to os.Exit in case the signal is ignored.
+		time.Sleep(100 * time.Millisecond)
+	}
+	os.Exit(res.Code)
 }

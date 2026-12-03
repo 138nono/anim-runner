@@ -72,11 +72,11 @@ func GenerateInitScript(opts Options) (string, error) {
 		}
 		seen[cmd] = true
 
-		if sh == Zsh {
-			fmt.Fprintf(&sb, "unalias %s 2>/dev/null || true\n", cmd)
-		}
+		// Remove any existing alias in both bash and zsh so `<cmd>() {` never triggers
+		// alias expansion syntax errors during `eval`.
+		fmt.Fprintf(&sb, "unalias %s 2>/dev/null || true\n", cmd)
 		fmt.Fprintf(&sb, "%s() {\n", cmd)
-		fmt.Fprintf(&sb, "  if [ -n \"${ANIM_RUNNER_ACTIVE:-}\" ] || [ ! -t 1 ] || [ ! -t 2 ] || [ \"${TERM:-}\" = \"dumb\" ] || { [ -n \"${CI:-}\" ] && [ \"${CI}\" != \"false\" ] && [ \"${CI}\" != \"0\" ]; } || { [ -n \"${ANIM_RUNNER_DISABLE:-}\" ] && [ \"${ANIM_RUNNER_DISABLE}\" != \"0\" ]; } || ! command -v %s >/dev/null 2>&1; then\n", shellQuote(bin))
+		fmt.Fprintf(&sb, "  if [ -n \"${ANIM_RUNNER_ACTIVE:-}\" ] || [ ! -t 0 ] || [ ! -t 1 ] || [ ! -t 2 ] || [ \"${TERM:-}\" = \"dumb\" ] || { [ -n \"${CI:-}\" ] && [ \"${CI}\" != \"false\" ] && [ \"${CI}\" != \"0\" ]; } || { [ -n \"${ANIM_RUNNER_DISABLE:-}\" ] && [ \"${ANIM_RUNNER_DISABLE}\" != \"0\" ]; } || ! command -v %s >/dev/null 2>&1; then\n", shellQuote(bin))
 		fmt.Fprintf(&sb, "    command %s \"$@\"\n", cmd)
 		sb.WriteString("    return $?\n")
 		sb.WriteString("  fi\n")

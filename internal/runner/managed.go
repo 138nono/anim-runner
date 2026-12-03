@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -39,6 +38,16 @@ func (a Animations) forState(s state.State) *renderer.PrebakedAnimation {
 	}
 }
 
+func (a Animations) maxRows() int {
+	m := 0
+	for _, anim := range []*renderer.PrebakedAnimation{a.Running, a.Success, a.Failure} {
+		if anim != nil && anim.Rows > m {
+			m = anim.Rows
+		}
+	}
+	return m
+}
+
 // ManagedConfig configures Managed PTY execution.
 type ManagedConfig struct {
 	Out      io.Writer
@@ -54,6 +63,12 @@ type ManagedConfig struct {
 // bottom-anchored animations and streaming child output above.
 // If PTY startup fails, it falls back to Passthrough Mode so execution is never blocked.
 func RunManaged(ctx context.Context, command string, args []string, cfg ManagedConfig, fallbackIO PassthroughIO) int {
+	return RunManagedResult(ctx, command, args, cfg, fallbackIO).Code
+}
+
+// RunManagedResult runs in Managed PTY Mode and returns full ExitInfo including
+// any terminating signal so the caller can preserve WIFSIGNALED semantics.
+func RunManagedResult(ctx context.Context, command string, args []string, cfg ManagedConfig, fallbackIO PassthroughIO) ExitInfo {
 	out := cfg.Out
 	if out == nil {
 		out = os.Stdout
@@ -70,9 +85,10 @@ func RunManaged(ctx context.Context, command string, args []string, cfg ManagedC
 		termH = terminal.DefaultHeight
 	}
 
+	// Reserve space for the tallest state's animation + blank separator + pending line.
 	footerRows := 0
-	if cfg.Anims.Running != nil {
-		footerRows = cfg.Anims.Running.Rows + 1
+	if maxR := cfg.Anims.maxRows(); maxR > 0 {
+		footerRows = maxR + 2
 	}
 
 	cmd := exec.CommandContext(ctx, command, args...)
@@ -80,7 +96,7 @@ func RunManaged(ctx context.Context, command string, args []string, cfg ManagedC
 	ptmx, err := pty.StartWithSize(cmd, computePTYSize(termW, termH, footerRows))
 	if err != nil {
 		// Fall back transparently if PTY cannot be allocated.
-		return RunPassthrough(ctx, command, args, fallbackIO)
+		return RunPassthroughResult(ctx, command, args, fallbackIO)
 	}
 
 	footer := terminal.NewFooterRegion(out, termW)
@@ -92,9 +108,12 @@ func RunManaged(ctx context.Context, command string, args []string, cfg ManagedC
 
 	var interrupted atomic.Bool
 	sigCh := make(chan os.Signal, 4)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGHUP)
 	interruptCh := make(chan struct{})
 	var interruptOnce sync.Once
+
+	contCh := make(chan os.Signal, 2)
+	signal.Notify(contCh, syscall.SIGCONT)
 
 	sigDone := make(chan struct{})
 	var wg sync.WaitGroup
@@ -109,6 +128,14 @@ func RunManaged(ctx context.Context, command string, args []string, cfg ManagedC
 				interrupted.Store(true)
 				interruptOnce.Do(func() { close(interruptCh) })
 				forwardSignalToChild(cmd.Process, sig)
+			case <-contCh:
+				// Re-hide cursor and redraw footer cleanly after Ctrl+Z / fg resume.
+				if cfg.HasTTYFD && terminal.IsTerminal(cfg.TTYFD) {
+					w, h := terminal.Size(cfg.TTYFD)
+					footer.SetWidth(w)
+					_ = pty.Setsize(ptmx, computePTYSize(w, h, footerRows))
+				}
+				footer.Resume()
 			case <-sigDone:
 				return
 			}
@@ -148,11 +175,9 @@ func RunManaged(ctx context.Context, command string, args []string, cfg ManagedC
 			if n > 0 {
 				_ = footer.WriteOutput(buf[:n])
 			}
+			// On Linux, closing the PTY slave raises syscall.EIO on master reads;
+			// treat EOF, EIO, closed fd, or any read failure as stream end.
 			if rerr != nil {
-				// On Linux, closing the PTY slave raises EIO on master reads.
-				if errors.Is(rerr, io.EOF) || errors.Is(rerr, syscall.EIO) || errors.Is(rerr, os.ErrClosed) {
-					return
-				}
 				return
 			}
 		}
@@ -168,7 +193,7 @@ func RunManaged(ctx context.Context, command string, args []string, cfg ManagedC
 	}()
 
 	waitErr := cmd.Wait()
-	exitCode := ExitCodeFromError(waitErr)
+	exitInfo := ExitInfoFromError(waitErr)
 
 	// Drain remaining PTY output cleanly, then close ptmx so reader cannot leak.
 	select {
@@ -187,17 +212,17 @@ func RunManaged(ctx context.Context, command string, args []string, cfg ManagedC
 	close(stopRunning)
 	animWG.Wait()
 
-	finalState := state.FromExitCode(exitCode)
+	finalState := state.FromExitCode(exitInfo.Code)
 	finalAnim := cfg.Anims.forState(finalState)
 	elapsed := time.Since(startTime)
 
 	// Play completion animation briefly unless interrupted.
 	if !interrupted.Load() && ctx.Err() == nil && cfg.Timing.FinalDisplay > 0 {
-		playCompletion(ctx, interruptCh, footer, finalAnim, finalState, cmdLabel, elapsed, exitCode, cfg.Timing.FinalDisplay)
+		playCompletion(ctx, interruptCh, footer, finalAnim, finalState, cmdLabel, elapsed, exitInfo.Code, cfg.Timing.FinalDisplay)
 	}
 
 	// Leave the final static frame and status text cleanly in scrollback history.
-	finalStatus := state.FormatStatus(finalState, cmdLabel, time.Since(startTime), exitCode)
+	finalStatus := state.FormatStatus(finalState, cmdLabel, time.Since(startTime), exitInfo.Code)
 	var finalFrame renderer.PrebakedFrame
 	if finalAnim != nil {
 		finalFrame = finalAnim.FinalFrame()
@@ -208,12 +233,13 @@ func RunManaged(ctx context.Context, command string, args []string, cfg ManagedC
 	// Shut down signal/resize/reader goroutines cleanly.
 	close(sigDone)
 	signal.Stop(sigCh)
+	signal.Stop(contCh)
 	if winchCh != nil {
 		signal.Stop(winchCh)
 	}
 	wg.Wait()
 
-	return exitCode
+	return exitInfo
 }
 
 func runAnimationLoop(

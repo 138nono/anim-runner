@@ -30,8 +30,10 @@ func TestGenerateInitScript_BashAndZsh(t *testing.T) {
 	}
 
 	for _, want := range []string{
+		"unalias go 2>/dev/null || true",
 		"go() {",
 		"docker() {",
+		"[ ! -t 0 ]",
 		"command go \"$@\"",
 		"ANIM_RUNNER_ACTIVE=1 '/usr/local/bin/anim-runner' --hook --config '/home/user/.config/anim-runner/config.toml' -- go \"$@\"",
 	} {
@@ -49,6 +51,12 @@ func TestGenerateInitScript_BashAndZsh(t *testing.T) {
 	cmd.Stdin = strings.NewReader(bashScript)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bash -n rejected generated script: %v\n%s", err, string(out))
+	}
+
+	// Verify bash eval succeeds even when a conflicting alias is already defined.
+	aliasTest := exec.Command("bash", "-c", "shopt -s expand_aliases; alias go='go -v'; eval \"$1\"; declare -f go >/dev/null", "--", bashScript)
+	if out, err := aliasTest.CombinedOutput(); err != nil {
+		t.Fatalf("bash eval failed with pre-existing alias: %v\n%s", err, string(out))
 	}
 
 	zshScript, err := GenerateInitScript(Options{

@@ -127,4 +127,44 @@ func TestTruncateANSIWidth(t *testing.T) {
 	if !strings.Contains(got, "\x1b[32mhello") || strings.Contains(got, "world") {
 		t.Errorf("truncateANSIWidth(%q, 5) = %q", s, got)
 	}
+
+	// Non-SGR CSI cursor movement and erase must be stripped from pending preview.
+	withCursor := "\x1b[2A\x1b[2K\x1b[31mstep\x1b[0m"
+	cleaned := truncateANSIWidth(withCursor, 20)
+	if strings.Contains(cleaned, "\x1b[2A") || strings.Contains(cleaned, "\x1b[2K") {
+		t.Errorf("cursor CSI was not stripped: %q", cleaned)
+	}
+	if !strings.Contains(cleaned, "\x1b[31mstep\x1b[0m") {
+		t.Errorf("SGR color was lost: %q", cleaned)
+	}
+
+	// OSC 8 hyperlink sequences must not be counted as visible width.
+	withOSC := "\x1b]8;;https://example.com\x07click\x1b]8;;\x07!"
+	oscGot := truncateANSIWidth(withOSC, 5)
+	if !strings.Contains(oscGot, "\x1b]8;;https://example.com\x07click") || strings.Contains(oscGot, "!") {
+		t.Errorf("OSC 8 handling unexpected: %q", oscGot)
+	}
+}
+
+func TestFooterRegion_PendingCapAndResume(t *testing.T) {
+	var buf bytes.Buffer
+	fr := NewFooterRegion(&buf, 80)
+	_ = fr.Start()
+	fr.RenderFooter([]string{"  FRAME"})
+
+	huge := bytes.Repeat([]byte("x"), maxPendingBytes+128)
+	if err := fr.WriteOutput(huge); err != nil {
+		t.Fatalf("WriteOutput(huge) error = %v", err)
+	}
+	if len(fr.pending) != 0 {
+		t.Errorf("expected oversized pending line to flush, len=%d", len(fr.pending))
+	}
+
+	beforeResume := buf.Len()
+	fr.Resume()
+	resumed := buf.String()[beforeResume:]
+	if !strings.Contains(resumed, HideCursor) || !strings.Contains(resumed, "  FRAME") {
+		t.Errorf("Resume() did not re-hide cursor and redraw footer: %q", resumed)
+	}
+	fr.Restore()
 }
