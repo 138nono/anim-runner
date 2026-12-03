@@ -30,27 +30,32 @@ func TestSelectMode(t *testing.T) {
 	}{
 		{
 			name: "interactive tty chooses managed",
-			in:   ModeInput{Command: "go", StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: cleanEnv},
+			in:   ModeInput{Command: "go", StdinIsTTY: true, StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: cleanEnv},
 			want: ModeManaged,
 		},
 		{
+			name: "non-tty stdin chooses passthrough",
+			in:   ModeInput{Command: "go", StdinIsTTY: false, StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: cleanEnv},
+			want: ModePassthrough,
+		},
+		{
 			name: "non-tty stdout chooses passthrough",
-			in:   ModeInput{Command: "go", StdoutIsTTY: false, StderrIsTTY: true, LookupEnv: cleanEnv},
+			in:   ModeInput{Command: "go", StdinIsTTY: true, StdoutIsTTY: false, StderrIsTTY: true, LookupEnv: cleanEnv},
 			want: ModePassthrough,
 		},
 		{
 			name: "CI env chooses passthrough",
-			in:   ModeInput{Command: "go", StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: ciEnv},
+			in:   ModeInput{Command: "go", StdinIsTTY: true, StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: ciEnv},
 			want: ModePassthrough,
 		},
 		{
 			name: "interactive command chooses passthrough",
-			in:   ModeInput{Command: "/usr/bin/vim", StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: cleanEnv},
+			in:   ModeInput{Command: "/usr/bin/vim", StdinIsTTY: true, StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: cleanEnv},
 			want: ModePassthrough,
 		},
 		{
 			name: "force passthrough overrides tty",
-			in:   ModeInput{Command: "go", ForcePassthrough: true, StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: cleanEnv},
+			in:   ModeInput{Command: "go", ForcePassthrough: true, StdinIsTTY: true, StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: cleanEnv},
 			want: ModePassthrough,
 		},
 	}
@@ -176,13 +181,15 @@ func TestRunManaged_PTYSuccessAndFailure(t *testing.T) {
 	})
 }
 
-func TestRun_InvalidGIFFallsBackToPassthrough(t *testing.T) {
+func TestRun_InvalidCustomGIFWarnsAndFallsBackToDefault(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run(context.Background(), Options{
-		Command:        "sh",
-		Args:           []string{"-c", "echo fallback-ok; exit 3"},
-		ForceManaged:   true,
-		RunningGIFPath: "/nonexistent/path/bad.gif",
+		Command:         "sh",
+		Args:            []string{"-c", "echo fallback-ok; exit 3"},
+		ForceManaged:    true,
+		RunningGIFPath:  "/nonexistent/path/bad.gif",
+		Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+		UseCustomTiming: true,
 		IO: PassthroughIO{
 			Stdout: &stdout,
 			Stderr: &stderr,
@@ -191,7 +198,32 @@ func TestRun_InvalidGIFFallsBackToPassthrough(t *testing.T) {
 	if code != 3 {
 		t.Fatalf("exit code = %d, want 3", code)
 	}
-	if strings.TrimSpace(stdout.String()) != "fallback-ok" {
-		t.Errorf("stdout = %q, want fallback-ok", stdout.String())
+	if !strings.Contains(stderr.String(), "warning: failed to load running gif") {
+		t.Errorf("expected stderr warning for broken custom GIF, got %q", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "fallback-ok") || !strings.Contains(stdout.String(), "Failed (exit 3):") {
+		t.Errorf("expected default GIF managed output, got %q", stdout.String())
+	}
+}
+
+func TestClampTargetRows(t *testing.T) {
+	if got := clampTargetRows(8); got != 4 {
+		t.Errorf("clampTargetRows(8) = %d, want 4", got)
+	}
+	if got := clampTargetRows(3); got != 2 {
+		t.Errorf("clampTargetRows(3) = %d, want 2", got)
+	}
+}
+
+func TestRunPassthroughResult_SignaledChildReportsSignal(t *testing.T) {
+	res := RunPassthroughResult(context.Background(), "sh", []string{"-c", "kill -TERM $$"}, PassthroughIO{
+		Stdout: &bytes.Buffer{},
+		Stderr: &bytes.Buffer{},
+	})
+	if res.Code != 143 {
+		t.Errorf("Code = %d, want 143", res.Code)
+	}
+	if res.Signal != 15 {
+		t.Errorf("Signal = %d, want SIGTERM (15)", res.Signal)
 	}
 }

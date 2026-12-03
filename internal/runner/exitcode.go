@@ -13,31 +13,48 @@ const (
 	exitCodeSignalOffset = 128
 )
 
-// ExitCodeFromError maps a command start/wait error to a POSIX-compatible exit code.
-func ExitCodeFromError(err error) int {
+// ExitInfo holds both the POSIX exit code and, if the child was terminated by a
+// signal, that terminating signal so callers can re-raise it cleanly.
+type ExitInfo struct {
+	Code   int
+	Signal syscall.Signal
+}
+
+// ExitInfoFromError maps a command start/wait error to a POSIX-compatible exit
+// code and optional terminating signal.
+func ExitInfoFromError(err error) ExitInfo {
 	if err == nil {
-		return 0
+		return ExitInfo{Code: 0}
 	}
 
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok {
 			if ws.Signaled() {
-				return exitCodeSignalOffset + int(ws.Signal())
+				sig := ws.Signal()
+				return ExitInfo{
+					Code:   exitCodeSignalOffset + int(sig),
+					Signal: sig,
+				}
 			}
-			return ws.ExitStatus()
+			return ExitInfo{Code: ws.ExitStatus()}
 		}
 		if code := exitErr.ExitCode(); code >= 0 {
-			return code
+			return ExitInfo{Code: code}
 		}
-		return 1
+		return ExitInfo{Code: 1}
 	}
 
 	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
-		return exitCodeNotFound
+		return ExitInfo{Code: exitCodeNotFound}
 	}
 	if errors.Is(err, os.ErrPermission) {
-		return exitCodeNotExec
+		return ExitInfo{Code: exitCodeNotExec}
 	}
-	return 1
+	return ExitInfo{Code: 1}
+}
+
+// ExitCodeFromError maps a command start/wait error to a POSIX-compatible exit code.
+func ExitCodeFromError(err error) int {
+	return ExitInfoFromError(err).Code
 }

@@ -2,6 +2,8 @@ package runner
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 
 	"github.com/138nono/anim-runner/assets"
@@ -30,6 +32,13 @@ type Options struct {
 // Run selects Managed or Passthrough Mode and executes the target command,
 // returning the child's exact exit code.
 func Run(ctx context.Context, opts Options) int {
+	return RunResult(ctx, opts).Code
+}
+
+// RunResult selects Managed or Passthrough Mode and returns full ExitInfo
+// including any terminating signal.
+func RunResult(ctx context.Context, opts Options) ExitInfo {
+	stdinFD := os.Stdin.Fd()
 	stdoutFD := os.Stdout.Fd()
 	stderrFD := os.Stderr.Fd()
 
@@ -37,19 +46,32 @@ func Run(ctx context.Context, opts Options) int {
 		Command:          opts.Command,
 		ForcePassthrough: opts.ForcePassthrough,
 		ForceManaged:     opts.ForceManaged,
+		StdinIsTTY:       terminal.IsTerminal(stdinFD),
 		StdoutIsTTY:      terminal.IsTerminal(stdoutFD),
 		StderrIsTTY:      terminal.IsTerminal(stderrFD),
 		LookupEnv:        opts.LookupEnv,
 	})
 
 	if mode == ModePassthrough {
-		return RunPassthrough(ctx, opts.Command, opts.Args, opts.IO)
+		return RunPassthroughResult(ctx, opts.Command, opts.Args, opts.IO)
 	}
 
-	anims, err := loadAnimations(opts)
+	termW, termH := terminal.DefaultWidth, terminal.DefaultHeight
+	hasTTY := terminal.IsTerminal(stdoutFD)
+	if hasTTY {
+		termW, termH = terminal.Size(stdoutFD)
+	}
+
+	warnOut := opts.IO.Stderr
+	if warnOut == nil {
+		warnOut = os.Stderr
+	}
+
+	anims, err := loadAnimations(opts, termH, warnOut)
 	if err != nil {
 		// Renderer/GIF failure must never block child execution.
-		return RunPassthrough(ctx, opts.Command, opts.Args, opts.IO)
+		_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: animation unavailable: %v (running in passthrough)\n", err)
+		return RunPassthroughResult(ctx, opts.Command, opts.Args, opts.IO)
 	}
 
 	timing := opts.Timing
@@ -62,30 +84,36 @@ func Run(ctx context.Context, opts Options) int {
 		out = os.Stdout
 	}
 
-	return RunManaged(ctx, opts.Command, opts.Args, ManagedConfig{
+	return RunManagedResult(ctx, opts.Command, opts.Args, ManagedConfig{
 		Out:      out,
 		TTYFD:    stdoutFD,
-		HasTTYFD: terminal.IsTerminal(stdoutFD),
+		HasTTYFD: hasTTY,
+		Width:    termW,
+		Height:   termH,
 		Timing:   timing,
 		Anims:    anims,
 	}, opts.IO)
 }
 
-func loadAnimations(opts Options) (Animations, error) {
+func loadAnimations(opts Options, termHeight int, warnOut io.Writer) (Animations, error) {
 	animOpts := animation.DefaultOptions()
 	if opts.HeightRows > 0 {
 		animOpts.TargetRows = opts.HeightRows
 	}
+	// Clamp animation height so the footer never exceeds the terminal viewport.
+	if maxRows := clampTargetRows(termHeight); animOpts.TargetRows > maxRows {
+		animOpts.TargetRows = maxRows
+	}
 
-	running, err := loadStateAnimation(opts.RunningGIFPath, state.Running, animOpts)
+	running, err := loadStateAnimation(opts.RunningGIFPath, state.Running, animOpts, warnOut)
 	if err != nil {
 		return Animations{}, err
 	}
-	success, err := loadStateAnimation(opts.SuccessGIFPath, state.Success, animOpts)
+	success, err := loadStateAnimation(opts.SuccessGIFPath, state.Success, animOpts, warnOut)
 	if err != nil {
 		return Animations{}, err
 	}
-	failure, err := loadStateAnimation(opts.FailureGIFPath, state.Failure, animOpts)
+	failure, err := loadStateAnimation(opts.FailureGIFPath, state.Failure, animOpts, warnOut)
 	if err != nil {
 		return Animations{}, err
 	}
@@ -97,14 +125,34 @@ func loadAnimations(opts Options) (Animations, error) {
 	}, nil
 }
 
-func loadStateAnimation(customPath string, st state.State, animOpts animation.Options) (*renderer.PrebakedAnimation, error) {
-	var seq *animation.Sequence
-	var err error
-	if customPath != "" {
-		seq, err = animation.DecodeFile(customPath, animOpts)
-	} else {
-		seq, err = animation.DecodeBytes(assets.DefaultGIF(st), animOpts)
+func clampTargetRows(termHeight int) int {
+	if termHeight <= 0 {
+		return animation.DefaultTargetRows
 	}
+	// Leave at least 4 lines for log output, separator, and pending partial line.
+	maxRows := termHeight - 4
+	if maxRows < 2 {
+		return 2
+	}
+	return maxRows
+}
+
+func loadStateAnimation(customPath string, st state.State, animOpts animation.Options, warnOut io.Writer) (*renderer.PrebakedAnimation, error) {
+	if customPath != "" {
+		seq, err := animation.DecodeFile(customPath, animOpts)
+		if err == nil {
+			if pre, perr := renderer.Prebake(seq); perr == nil {
+				return pre, nil
+			} else {
+				err = perr
+			}
+		}
+		if warnOut != nil {
+			_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: failed to load %s gif %q: %v (using default)\n", st, customPath, err)
+		}
+	}
+
+	seq, err := animation.DecodeBytes(assets.DefaultGIF(st), animOpts)
 	if err != nil {
 		return nil, err
 	}

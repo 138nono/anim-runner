@@ -5,23 +5,33 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/mattn/go-runewidth"
 )
 
+const (
+	// defaultRedrawInterval throttles redundant footer redraws during burst output.
+	defaultRedrawInterval = 50 * time.Millisecond
+	// maxPendingBytes caps an unterminated line buffer to avoid unbounded O(n^2) redraws.
+	maxPendingBytes = 16 * 1024
+)
+
 // FooterRegion manages real-time log output scrolling above a bottom-anchored
 // animation footer while preserving terminal scrollback history.
 type FooterRegion struct {
-	mu             sync.Mutex
-	out            io.Writer
-	width          int
-	active         bool
-	restored       bool
-	renderDisabled bool
-	drawnLines     int
-	footerLines    []string
-	pending        []byte
+	mu                sync.Mutex
+	out               io.Writer
+	width             int
+	active            bool
+	restored          bool
+	renderDisabled    bool
+	drawnLines        int
+	footerLines       []string
+	pending           []byte
+	lastDraw          time.Time
+	minRedrawInterval time.Duration
 }
 
 // NewFooterRegion creates a new thread-safe FooterRegion writing to out.
@@ -30,8 +40,9 @@ func NewFooterRegion(out io.Writer, width int) *FooterRegion {
 		width = DefaultWidth
 	}
 	return &FooterRegion{
-		out:   out,
-		width: width,
+		out:               out,
+		width:             width,
+		minRedrawInterval: defaultRedrawInterval,
 	}
 }
 
@@ -50,6 +61,22 @@ func (f *FooterRegion) Start() error {
 		return err
 	}
 	return nil
+}
+
+// Resume re-hides the cursor and redraws the footer cleanly after SIGCONT.
+func (f *FooterRegion) Resume() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if !f.active || f.restored || f.renderDisabled {
+		return
+	}
+	if _, err := io.WriteString(f.out, HideCursor); err != nil {
+		f.renderDisabled = true
+		return
+	}
+	f.drawnLines = 0
+	f.drawActiveLocked()
 }
 
 // SetWidth updates the terminal column width used to avoid unintended wrapping.
@@ -103,15 +130,19 @@ func (f *FooterRegion) WriteOutput(chunk []byte) error {
 		}
 
 		if lastNL+1 < len(chunk) {
-			f.appendPendingLocked(chunk[lastNL+1:])
+			if err := f.appendPendingLocked(chunk[lastNL+1:]); err != nil {
+				return err
+			}
 		}
-		f.drawActiveLocked()
+		f.maybeDrawActiveLocked()
 		return nil
 	}
 
 	f.clearActiveLocked()
-	f.appendPendingLocked(chunk)
-	f.drawActiveLocked()
+	if err := f.appendPendingLocked(chunk); err != nil {
+		return err
+	}
+	f.maybeDrawActiveLocked()
 	return nil
 }
 
@@ -183,14 +214,31 @@ func (f *FooterRegion) Restore() {
 	f.restored = true
 }
 
-func (f *FooterRegion) appendPendingLocked(b []byte) {
+func (f *FooterRegion) appendPendingLocked(b []byte) error {
 	// If the incoming fragment contains a carriage return, emulate single-line
 	// overwrite so progress bars do not accumulate unbounded bytes.
 	if idx := bytes.LastIndexByte(b, '\r'); idx >= 0 {
 		f.pending = append(f.pending[:0], b[idx+1:]...)
+	} else {
+		f.pending = append(f.pending, b...)
+	}
+
+	// Guard against giant lines without newlines causing O(n^2) redraw copies.
+	if len(f.pending) > maxPendingBytes {
+		if _, err := f.out.Write(f.pending); err != nil {
+			f.renderDisabled = true
+			return err
+		}
+		f.pending = f.pending[:0]
+	}
+	return nil
+}
+
+func (f *FooterRegion) maybeDrawActiveLocked() {
+	if f.minRedrawInterval > 0 && !f.lastDraw.IsZero() && time.Since(f.lastDraw) < f.minRedrawInterval {
 		return
 	}
-	f.pending = append(f.pending, b...)
+	f.drawActiveLocked()
 }
 
 func (f *FooterRegion) clearActiveLocked() {
@@ -250,10 +298,14 @@ func (f *FooterRegion) drawActiveLocked() {
 		return
 	}
 	f.drawnLines = linesDrawn
+	f.lastDraw = time.Now()
 }
 
-// truncateANSIWidth trims a string containing ANSI CSI sequences so its visible
-// display width never exceeds maxWidth cells.
+// truncateANSIWidth trims a pending partial line so its visible display width
+// never exceeds maxWidth cells. Safe SGR color CSI sequences ('m') and
+// terminated OSC sequences (e.g. OSC 8 hyperlinks) are preserved without
+// counting toward visible width, while cursor-movement/erase CSI sequences are
+// stripped from the live preview so they cannot corrupt footer row tracking.
 func truncateANSIWidth(s string, maxWidth int) string {
 	if maxWidth <= 0 {
 		return s
@@ -263,18 +315,51 @@ func truncateANSIWidth(s string, maxWidth int) string {
 	visWidth := 0
 	i := 0
 	for i < len(s) {
-		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
-			// Copy CSI sequence verbatim without counting visible width.
-			j := i + 2
-			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+		if s[i] == 0x1b && i+1 < len(s) {
+			switch s[i+1] {
+			case '[':
+				// CSI sequence: ESC [ <params> <final byte 0x40..0x7E>
+				j := i + 2
+				for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+					j++
+				}
+				if j >= len(s) {
+					// Unterminated CSI at end of chunk: drop safely.
+					i = len(s)
+					continue
+				}
+				finalByte := s[j]
 				j++
+				// Preserve SGR color/style attributes only; strip cursor moves/erases.
+				if finalByte == 'm' {
+					out.WriteString(s[i:j])
+				}
+				i = j
+				continue
+
+			case ']':
+				// OSC sequence: ESC ] ... (BEL | ESC \)
+				j := i + 2
+				terminated := false
+				for j < len(s) {
+					if s[j] == 0x07 {
+						j++
+						terminated = true
+						break
+					}
+					if s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\' {
+						j += 2
+						terminated = true
+						break
+					}
+					j++
+				}
+				if terminated {
+					out.WriteString(s[i:j])
+				}
+				i = j
+				continue
 			}
-			if j < len(s) {
-				j++
-			}
-			out.WriteString(s[i:j])
-			i = j
-			continue
 		}
 
 		// Decode next UTF-8 rune.

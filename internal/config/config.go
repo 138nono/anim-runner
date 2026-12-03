@@ -18,6 +18,7 @@ type Config struct {
 	Default             Defaults      `toml:"default"`
 	PassthroughCommands []string      `toml:"passthrough_commands"`
 	Commands            []CommandRule `toml:"commands"`
+	Warnings            []string      `toml:"-"`
 
 	baseDir string
 	homeDir string
@@ -122,13 +123,18 @@ func Load(path string) (*Config, error) {
 // Parse decodes TOML bytes into a normalized Config rooted at baseDir.
 func Parse(data []byte, baseDir string) (*Config, error) {
 	var cfg Config
-	if _, err := toml.Decode(string(data), &cfg); err != nil {
+	md, err := toml.Decode(string(data), &cfg)
+	if err != nil {
 		return nil, err
 	}
 
 	home, _ := os.UserHomeDir()
 	cfg.baseDir = baseDir
 	cfg.homeDir = home
+
+	for _, key := range md.Undecoded() {
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("unknown config key %q", key.String()))
+	}
 
 	if cfg.Default.Height <= 0 {
 		cfg.Default.Height = animation.DefaultTargetRows
@@ -141,7 +147,7 @@ func Parse(data []byte, baseDir string) (*Config, error) {
 		v := int(state.DefaultFinalDisplayDuration / time.Millisecond)
 		cfg.Default.FinalDisplayMS = &v
 	}
-	if len(cfg.Commands) == 0 {
+	if !md.IsDefined("commands") {
 		cfg.Commands = DefaultConfig().Commands
 	}
 
