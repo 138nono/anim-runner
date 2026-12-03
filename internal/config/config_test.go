@@ -148,3 +148,22 @@ func TestLoad_MissingDefaultReturnsDefaultsAndExplicitErrors(t *testing.T) {
 		t.Errorf("loaded height = %d, want 7", loaded.Default.Height)
 	}
 }
+
+func TestParse_ExplicitEmptyCommandsAndUnknownKeyWarnings(t *testing.T) {
+	raw := `
+commands = []
+
+[default]
+unknown_option = 100
+`
+	cfg, err := Parse([]byte(raw), "")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if got := cfg.HookCommandNames(); len(got) != 0 {
+		t.Errorf("explicit commands = [] should yield 0 hook commands, got %v", got)
+	}
+	if len(cfg.Warnings) != 1 || cfg.Warnings[0] != `unknown config key "default.unknown_option"` {
+		t.Errorf("Warnings = %v, want unknown key warning for default.unknown_option", cfg.Warnings)
+	}
+}

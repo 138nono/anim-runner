@@ -81,6 +81,30 @@ name = "make"
 	if badCode := runMain([]string{"init", "fish"}, &badOut, &badErr); badCode != 2 {
 		t.Fatalf("init fish exit code = %d, want 2", badCode)
 	}
+
+	// Relative --config and --bin paths must be expanded to absolute paths.
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+
+	var relOut, relErr bytes.Buffer
+	relCode := runMain([]string{"init", "bash", "--config", "./config.toml", "--bin", "./anim-runner"}, &relOut, &relErr)
+	if relCode != 0 {
+		t.Fatalf("init relative paths exit code = %d, stderr = %q", relCode, relErr.String())
+	}
+	wantAbsCfg := filepath.Join(tmp, "config.toml")
+	wantAbsBin := filepath.Join(tmp, "anim-runner")
+	if !strings.Contains(relOut.String(), wantAbsCfg) {
+		t.Errorf("expected absolute config path %q in hook:\n%s", wantAbsCfg, relOut.String())
+	}
+	if !strings.Contains(relOut.String(), wantAbsBin) {
+		t.Errorf("expected absolute bin path %q in hook:\n%s", wantAbsBin, relOut.String())
+	}
 }
 
 func TestMergeOptions_HookModeAndPrecedence(t *testing.T) {
