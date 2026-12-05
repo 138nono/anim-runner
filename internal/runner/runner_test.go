@@ -117,9 +117,10 @@ func loadTestAnims(t *testing.T) Animations {
 		return pre
 	}
 	return Animations{
-		Running: load(state.Running),
-		Success: load(state.Success),
-		Failure: load(state.Failure),
+		Running:     load(state.Running),
+		LongRunning: load(state.LongRunning),
+		Success:     load(state.Success),
+		Failure:     load(state.Failure),
 	}
 }
 
@@ -177,6 +178,32 @@ func TestRunManaged_PTYSuccessAndFailure(t *testing.T) {
 		}
 		if !strings.HasSuffix(got, terminal.ResetAttrs+terminal.ShowCursor) {
 			t.Errorf("managed output must end with ResetAttrs+ShowCursor")
+		}
+	})
+
+	t.Run("long_running transition fires when elapsed exceeds threshold", func(t *testing.T) {
+		var out bytes.Buffer
+		code := RunManaged(context.Background(), "sh", []string{"-c", "sleep 0.25; echo done"}, ManagedConfig{
+			Out:    &out,
+			Width:  80,
+			Height: 24,
+			Timing: state.Timing{
+				MinRunning:       20 * time.Millisecond,
+				FinalDisplay:     20 * time.Millisecond,
+				LongRunningAfter: 50 * time.Millisecond,
+			},
+			Anims: anims,
+		}, PassthroughIO{Stdout: &out, Stderr: &out})
+
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		got := out.String()
+		if !strings.Contains(got, "Still running:") {
+			t.Errorf("expected transition to Still running status, got %q", got)
+		}
+		if !strings.Contains(got, "Success:") {
+			t.Errorf("expected Success status at completion, got %q", got)
 		}
 	})
 }

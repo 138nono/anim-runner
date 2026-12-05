@@ -12,9 +12,10 @@ import (
 
 // Animations bundles pre-baked animations for each lifecycle state.
 type Animations struct {
-	Running *renderer.PrebakedAnimation
-	Success *renderer.PrebakedAnimation
-	Failure *renderer.PrebakedAnimation
+	Running     *renderer.PrebakedAnimation
+	LongRunning *renderer.PrebakedAnimation
+	Success     *renderer.PrebakedAnimation
+	Failure     *renderer.PrebakedAnimation
 }
 
 // ManagedConfig configures Managed PTY execution.

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/138nono/anim-runner/internal/config"
 )
@@ -157,5 +158,47 @@ func TestMergeOptions_HookModeAndPrecedence(t *testing.T) {
 	}
 	if opts2.SuccessGIFPath != "/cfg/ok.gif" {
 		t.Errorf("SuccessGIFPath = %q, want config value", opts2.SuccessGIFPath)
+	}
+
+	opts3 := mergeOptions(cliConfig{
+		command:             "go",
+		cmdArgs:             []string{"test"},
+		longRunningGIF:      "/cli/long.gif",
+		longRunningAfter:    3 * time.Second,
+		longRunningAfterSet: true,
+	}, resolvedMatched, &bytes.Buffer{}, &bytes.Buffer{})
+	if opts3.LongRunningGIFPath != "/cli/long.gif" {
+		t.Errorf("LongRunningGIFPath = %q, want /cli/long.gif", opts3.LongRunningGIFPath)
+	}
+	if opts3.Timing.LongRunningAfter != 3*time.Second {
+		t.Errorf("LongRunningAfter = %v, want 3s", opts3.Timing.LongRunningAfter)
+	}
+}
+
+func TestPreviewSubcommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := runMain([]string{"preview", "--state", "long_running", "--duration", "30ms"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("preview exit code = %d, stderr = %q", code, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "Still running: preview (long_running)") {
+		t.Errorf("preview output missing expected status: %q", out)
+	}
+	if !strings.Contains(out, "\x1b[?25h") {
+		t.Errorf("preview did not restore cursor")
+	}
+
+	var allOut, allErr bytes.Buffer
+	if allCode := runMain([]string{"preview", "--state", "all", "--duration", "15ms"}, &allOut, &allErr); allCode != 0 {
+		t.Fatalf("preview all exit code = %d, stderr = %q", allCode, allErr.String())
+	}
+	if !strings.Contains(allOut.String(), "Failed (exit 1): preview (failure)") {
+		t.Errorf("preview all missing final failure state")
+	}
+
+	var badOut, badErr bytes.Buffer
+	if badCode := runMain([]string{"preview", "--state", "invalid"}, &badOut, &badErr); badCode != 2 {
+		t.Fatalf("preview invalid state exit code = %d, want 2", badCode)
 	}
 }

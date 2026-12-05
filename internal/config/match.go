@@ -4,19 +4,21 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/138nono/anim-runner/internal/state"
 )
 
 // Resolved holds effective runtime settings for a specific command invocation.
 type Resolved struct {
-	Matched     bool
-	Passthrough bool
-	Height      int
-	Timing      state.Timing
-	RunningGIF  string
-	SuccessGIF  string
-	FailureGIF  string
+	Matched        bool
+	Passthrough    bool
+	Height         int
+	Timing         state.Timing
+	RunningGIF     string
+	LongRunningGIF string
+	SuccessGIF     string
+	FailureGIF     string
 }
 
 // Resolve computes effective settings for the given command and arguments.
@@ -27,11 +29,12 @@ func (c *Config) Resolve(command string, args []string) Resolved {
 	}
 
 	res := Resolved{
-		Height:     c.Default.Height,
-		Timing:     c.defaultTiming(),
-		RunningGIF: c.resolvePath(c.Default.RunningGIF),
-		SuccessGIF: c.resolvePath(c.Default.SuccessGIF),
-		FailureGIF: c.resolvePath(c.Default.FailureGIF),
+		Height:         c.Default.Height,
+		Timing:         c.defaultTiming(),
+		RunningGIF:     c.resolvePath(c.Default.RunningGIF),
+		LongRunningGIF: c.resolvePath(c.Default.LongRunningGIF),
+		SuccessGIF:     c.resolvePath(c.Default.SuccessGIF),
+		FailureGIF:     c.resolvePath(c.Default.FailureGIF),
 	}
 
 	cmdBase := normalizeCommandName(command)
@@ -107,8 +110,14 @@ func (c *Config) applyRule(res *Resolved, rule CommandRule) {
 	if rule.Height > 0 {
 		res.Height = rule.Height
 	}
+	if rule.LongRunningAfterMS != nil {
+		res.Timing.LongRunningAfter = time.Duration(max(0, *rule.LongRunningAfterMS)) * time.Millisecond
+	}
 	if p := c.resolvePath(rule.RunningGIF); p != "" {
 		res.RunningGIF = p
+	}
+	if p := c.resolvePath(rule.LongRunningGIF); p != "" {
+		res.LongRunningGIF = p
 	}
 	if p := c.resolvePath(rule.SuccessGIF); p != "" {
 		res.SuccessGIF = p

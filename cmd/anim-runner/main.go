@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/138nono/anim-runner/internal/animation"
 	"github.com/138nono/anim-runner/internal/config"
@@ -34,17 +35,20 @@ func formatVersion() string {
 }
 
 type cliConfig struct {
-	configPath  string
-	runningGIF  string
-	successGIF  string
-	failureGIF  string
-	heightRows  int
-	heightSet   bool
-	noAnim      bool
-	hookMode    bool
-	showVersion bool
-	command     string
-	cmdArgs     []string
+	configPath          string
+	runningGIF          string
+	longRunningGIF      string
+	longRunningAfter    time.Duration
+	longRunningAfterSet bool
+	successGIF          string
+	failureGIF          string
+	heightRows          int
+	heightSet           bool
+	noAnim              bool
+	hookMode            bool
+	showVersion         bool
+	command             string
+	cmdArgs             []string
 }
 
 func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
@@ -54,6 +58,8 @@ func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
 	fs.SetOutput(stderr)
 	fs.StringVar(&cfg.configPath, "config", "", "path to config.toml (default: $XDG_CONFIG_HOME/anim-runner/config.toml)")
 	fs.StringVar(&cfg.runningGIF, "running-gif", "", "path to custom GIF for running state")
+	fs.StringVar(&cfg.longRunningGIF, "long-running-gif", "", "path to custom GIF for long_running state")
+	fs.DurationVar(&cfg.longRunningAfter, "long-running-after", 0, "switch to long_running state after duration (e.g. 5s, 0 to disable)")
 	fs.StringVar(&cfg.successGIF, "success-gif", "", "path to custom GIF for success state")
 	fs.StringVar(&cfg.failureGIF, "failure-gif", "", "path to custom GIF for failure state")
 	fs.IntVar(&cfg.heightRows, "height", animation.DefaultTargetRows, "animation height in terminal rows")
@@ -64,6 +70,7 @@ func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
 		_, _ = fmt.Fprintln(stderr, "Usage:")
 		_, _ = fmt.Fprintln(stderr, "  anim-runner [flags] -- <command> [args...]")
 		_, _ = fmt.Fprintln(stderr, "  anim-runner init <bash|zsh> [--config <path>] [--bin <path>]")
+		_, _ = fmt.Fprintln(stderr, "  anim-runner preview [--state <all|running|long_running|success|failure>] [--gif <path>]")
 		fs.PrintDefaults()
 	}
 
@@ -72,8 +79,11 @@ func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
 	}
 
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "height" {
+		switch f.Name {
+		case "height":
 			cfg.heightSet = true
+		case "long-running-after":
+			cfg.longRunningAfterSet = true
 		}
 	})
 
@@ -188,8 +198,13 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 }
 
 func runMainResult(args []string, stdout, stderr io.Writer) runner.ExitInfo {
-	if len(args) > 0 && args[0] == "init" {
-		return runner.ExitInfo{Code: runInitSubcommand(args[1:], stdout, stderr)}
+	if len(args) > 0 {
+		switch args[0] {
+		case "init":
+			return runner.ExitInfo{Code: runInitSubcommand(args[1:], stdout, stderr)}
+		case "preview":
+			return runner.ExitInfo{Code: runPreviewSubcommand(args[1:], stdout, stderr)}
+		}
 	}
 
 	cliCfg, err := parseCLI(args, stderr)
@@ -248,6 +263,10 @@ func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.
 	if cliCfg.runningGIF != "" {
 		runningGIF = cliCfg.runningGIF
 	}
+	longRunningGIF := resolved.LongRunningGIF
+	if cliCfg.longRunningGIF != "" {
+		longRunningGIF = cliCfg.longRunningGIF
+	}
 	successGIF := resolved.SuccessGIF
 	if cliCfg.successGIF != "" {
 		successGIF = cliCfg.successGIF
@@ -257,16 +276,22 @@ func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.
 		failureGIF = cliCfg.failureGIF
 	}
 
+	timing := resolved.Timing
+	if cliCfg.longRunningAfterSet {
+		timing.LongRunningAfter = max(0, cliCfg.longRunningAfter)
+	}
+
 	return runner.Options{
-		Command:          cliCfg.command,
-		Args:             cliCfg.cmdArgs,
-		ForcePassthrough: forcePassthrough,
-		HeightRows:       height,
-		RunningGIFPath:   runningGIF,
-		SuccessGIFPath:   successGIF,
-		FailureGIFPath:   failureGIF,
-		Timing:           resolved.Timing,
-		UseCustomTiming:  true,
+		Command:            cliCfg.command,
+		Args:               cliCfg.cmdArgs,
+		ForcePassthrough:   forcePassthrough,
+		HeightRows:         height,
+		RunningGIFPath:     runningGIF,
+		LongRunningGIFPath: longRunningGIF,
+		SuccessGIFPath:     successGIF,
+		FailureGIFPath:     failureGIF,
+		Timing:             timing,
+		UseCustomTiming:    true,
 		IO: runner.PassthroughIO{
 			Stdin:  os.Stdin,
 			Stdout: stdout,

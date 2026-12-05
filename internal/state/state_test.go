@@ -17,14 +17,21 @@ func TestFromExitCode(t *testing.T) {
 	}
 }
 
-func TestStateValid(t *testing.T) {
-	for _, s := range []State{Running, Success, Failure} {
+func TestStateValidAndParse(t *testing.T) {
+	for _, s := range All() {
 		if !s.Valid() {
 			t.Errorf("State(%q).Valid() = false, want true", s)
+		}
+		parsed, err := Parse(string(s))
+		if err != nil || parsed != s {
+			t.Errorf("Parse(%q) = (%q, %v), want (%q, nil)", s, parsed, err, s)
 		}
 	}
 	if State("unknown").Valid() {
 		t.Errorf("State(\"unknown\").Valid() = true, want false")
+	}
+	if _, err := Parse("bogus"); err == nil {
+		t.Errorf("Parse(\"bogus\") = nil, want error")
 	}
 }
 
@@ -43,6 +50,13 @@ func TestFormatStatus(t *testing.T) {
 			cmd:     "go test ./...",
 			elapsed: 1250 * time.Millisecond,
 			want:    "Running: go test ./... (1.2s)",
+		},
+		{
+			name:    "long_running",
+			state:   LongRunning,
+			cmd:     "docker build .",
+			elapsed: 6500 * time.Millisecond,
+			want:    "Still running: docker build . (6.5s)",
 		},
 		{
 			name:    "success",
