@@ -167,3 +167,42 @@ unknown_option = 100
 		t.Errorf("Warnings = %v, want unknown key warning for default.unknown_option", cfg.Warnings)
 	}
 }
+
+func TestParseAndResolve_LongRunningOverrides(t *testing.T) {
+	raw := `
+[default]
+long_running_after_ms = 5000
+long_running_gif = "gifs/default_long.gif"
+
+[[commands]]
+name = "go"
+subcommands = ["test"]
+long_running_after_ms = 2000
+long_running_gif = "gifs/test_long.gif"
+
+[[commands]]
+name = "go"
+subcommands = ["build"]
+long_running_after_ms = 0
+`
+	cfg, err := Parse([]byte(raw), "/cfg")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	goTest := cfg.Resolve("go", []string{"test"})
+	if goTest.Timing.LongRunningAfter != 2*time.Second {
+		t.Errorf("go test LongRunningAfter = %v, want 2s", goTest.Timing.LongRunningAfter)
+	}
+	if goTest.LongRunningGIF != "/cfg/gifs/test_long.gif" {
+		t.Errorf("go test LongRunningGIF = %q", goTest.LongRunningGIF)
+	}
+
+	goBuild := cfg.Resolve("go", []string{"build"})
+	if goBuild.Timing.LongRunningAfter != 0 {
+		t.Errorf("go build LongRunningAfter = %v, want 0 (disabled)", goBuild.Timing.LongRunningAfter)
+	}
+	if goBuild.LongRunningGIF != "/cfg/gifs/default_long.gif" {
+		t.Errorf("go build LongRunningGIF = %q, want default", goBuild.LongRunningGIF)
+	}
+}

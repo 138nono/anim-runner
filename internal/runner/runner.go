@@ -15,18 +15,19 @@ import (
 
 // Options controls a single anim-runner execution.
 type Options struct {
-	Command          string
-	Args             []string
-	ForcePassthrough bool
-	ForceManaged     bool
-	HeightRows       int
-	RunningGIFPath   string
-	SuccessGIFPath   string
-	FailureGIFPath   string
-	Timing           state.Timing
-	UseCustomTiming  bool
-	IO               PassthroughIO
-	LookupEnv        func(string) (string, bool)
+	Command            string
+	Args               []string
+	ForcePassthrough   bool
+	ForceManaged       bool
+	HeightRows         int
+	RunningGIFPath     string
+	LongRunningGIFPath string
+	SuccessGIFPath     string
+	FailureGIFPath     string
+	Timing             state.Timing
+	UseCustomTiming    bool
+	IO                 PassthroughIO
+	LookupEnv          func(string) (string, bool)
 }
 
 // Run selects Managed or Passthrough Mode and executes the target command,
@@ -75,7 +76,7 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 	}
 
 	timing := opts.Timing
-	if !opts.UseCustomTiming && timing.MinRunning == 0 && timing.FinalDisplay == 0 {
+	if !opts.UseCustomTiming && timing.MinRunning == 0 && timing.FinalDisplay == 0 && timing.LongRunningAfter == 0 {
 		timing = state.DefaultTiming()
 	}
 
@@ -101,11 +102,15 @@ func loadAnimations(opts Options, termHeight int, warnOut io.Writer) (Animations
 		animOpts.TargetRows = opts.HeightRows
 	}
 	// Clamp animation height so the footer never exceeds the terminal viewport.
-	if maxRows := clampTargetRows(termHeight); animOpts.TargetRows > maxRows {
+	if maxRows := terminal.MaxAnimationRows(termHeight, animation.DefaultTargetRows); animOpts.TargetRows > maxRows {
 		animOpts.TargetRows = maxRows
 	}
 
 	running, err := loadStateAnimation(opts.RunningGIFPath, state.Running, animOpts, warnOut)
+	if err != nil {
+		return Animations{}, err
+	}
+	longRunning, err := loadStateAnimation(opts.LongRunningGIFPath, state.LongRunning, animOpts, warnOut)
 	if err != nil {
 		return Animations{}, err
 	}
@@ -119,22 +124,11 @@ func loadAnimations(opts Options, termHeight int, warnOut io.Writer) (Animations
 	}
 
 	return Animations{
-		Running: running,
-		Success: success,
-		Failure: failure,
+		Running:     running,
+		LongRunning: longRunning,
+		Success:     success,
+		Failure:     failure,
 	}, nil
-}
-
-func clampTargetRows(termHeight int) int {
-	if termHeight <= 0 {
-		return animation.DefaultTargetRows
-	}
-	// Leave at least 4 lines for log output, separator, and pending partial line.
-	maxRows := termHeight - 4
-	if maxRows < 2 {
-		return 2
-	}
-	return maxRows
 }
 
 func loadStateAnimation(customPath string, st state.State, animOpts animation.Options, warnOut io.Writer) (*renderer.PrebakedAnimation, error) {
