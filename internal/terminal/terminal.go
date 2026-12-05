@@ -36,6 +36,19 @@ func Size(fd uintptr) (width, height int) {
 	return w, h
 }
 
+// MaxAnimationRows returns the maximum safe animation height in terminal rows
+// for a viewport of termHeight lines, leaving space for logs and separators.
+func MaxAnimationRows(termHeight, fallback int) int {
+	if termHeight <= 0 {
+		return fallback
+	}
+	maxRows := termHeight - 4
+	if maxRows < 2 {
+		return 2
+	}
+	return maxRows
+}
+
 // ShouldBypassEnv reports whether environment variables indicate a non-interactive
 // or unsupported terminal where animation should be bypassed automatically.
 func ShouldBypassEnv(lookupEnv func(string) (string, bool)) bool {

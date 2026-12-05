@@ -61,10 +61,12 @@ make build
 # 全 4 ステート（running / long_running / success / failure）を順にプレビュー
 ./bin/anim-runner preview
 
-# 特定ステートやカスタム GIF をプレビュー
+# 特定ステート・カスタム GIF・config.toml 設定をプレビュー
 ./bin/anim-runner preview --state long_running --duration 3s
 ./bin/anim-runner preview --gif ./my.gif --height 8
+./bin/anim-runner preview --config ~/.config/anim-runner/config.toml
 ```
+※ `--config` を省略した場合は、`config.toml` を自動読込せずバイナリ同梱のデフォルト GIF をプレビューします。
 
 ### 3. 透過ラッパーモード（日常利用）
 `anim-runner` を `PATH` に配置（または `--bin` で絶対パス指定）したうえで、シェル設定に 1 行追加します：
@@ -145,7 +147,7 @@ anim-runner/
 │   ├── renderer/                   # ハーフブロック（▀/▄）+ 24bit TrueColor プリベイク・レイアウト
 │   ├── runner/                     # Managed Mode（PTY）と Passthrough Mode の実行・シグナル制御
 │   ├── shell/                      # bash / zsh 透過シェルフック生成
-│   ├── state/                      # 実行ステート（running / success / failure）と表示時間管理
+│   ├── state/                      # 実行ステート（running / long_running / success / failure）と表示時間管理
 │   └── terminal/                   # TTY 判定・下部固定描画領域（FooterRegion）・端末復旧ガード
 ├── docs/
 │   ├── architecture/
