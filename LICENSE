@@ -21,5 +21,5 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Note: This MIT License applies to both the source code and the original pixel-art
-GIF assets bundled in `assets/` (`default_running.gif`, `default_success.gif`,
-and `default_failure.gif`).
+GIF assets bundled in `assets/` (`default_running.gif`, `default_long_running.gif`,
+`default_success.gif`, and `default_failure.gif`).
