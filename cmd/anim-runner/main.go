@@ -70,7 +70,7 @@ func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
 		_, _ = fmt.Fprintln(stderr, "Usage:")
 		_, _ = fmt.Fprintln(stderr, "  anim-runner [flags] -- <command> [args...]")
 		_, _ = fmt.Fprintln(stderr, "  anim-runner init <bash|zsh> [--config <path>] [--bin <path>]")
-		_, _ = fmt.Fprintln(stderr, "  anim-runner preview [--state <all|running|long_running|success|failure>] [--gif <path>]")
+		_, _ = fmt.Fprintln(stderr, "  anim-runner preview [--state <all|running|long_running|success|failure>] [--gif <path> | --config <path>] [--height <rows>] [--duration <dur>]")
 		fs.PrintDefaults()
 	}
 
@@ -203,7 +203,7 @@ func runMainResult(args []string, stdout, stderr io.Writer) runner.ExitInfo {
 		case "init":
 			return runner.ExitInfo{Code: runInitSubcommand(args[1:], stdout, stderr)}
 		case "preview":
-			return runner.ExitInfo{Code: runPreviewSubcommand(args[1:], stdout, stderr)}
+			return runPreviewSubcommand(args[1:], stdout, stderr)
 		}
 	}
 

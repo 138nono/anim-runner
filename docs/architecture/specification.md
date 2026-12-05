@@ -163,7 +163,8 @@ TUIフレームワークは使用せず、ANSIエスケープシーケンスの�
 anim-runner/
 ├── cmd/
 │   └── anim-runner/
-│       └── main.go               # エントリポイント、標準flag解析、モード分岐、ExitCode返却
+│       ├── main.go               # エントリポイント、標準flag解析、モード分岐、ExitCode返却
+│       └── preview.go            # `anim-runner preview` サブコマンド
 ├── assets/
 │   ├── embed.go                  # //go:embed によるデフォルトGIFのバイナリ同梱
 │   ├── default_running.gif       # デフォルトGIF（実行中）
@@ -171,7 +172,7 @@ anim-runner/
 │   ├── default_success.gif       # デフォルトGIF（成功時）
 │   └── default_failure.gif       # デフォルトGIF（失敗時）
 ├── internal/
-│   ├── state/                    # ステート定義（running/success/failure）および表示時間管理
+│   ├── state/                    # ステート定義（running/long_running/success/failure）および表示時間管理
 │   ├── animation/                # GIFデコード、Disposal合成、リサイズ
 │   ├── renderer/                 # ハーフブロック（▀/▄）+ 24bit TrueColor プリベイク・ステータス合成
 │   ├── terminal/                 # TTY判定、端末サイズ取得、下部固定描画領域、端末復旧ガード

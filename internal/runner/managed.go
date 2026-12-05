@@ -189,15 +189,17 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	}()
 
 	// Running-state animation loop goroutine (transitions to long_running after threshold).
+	var childExited atomic.Bool
 	stopRunning := make(chan struct{})
 	var animWG sync.WaitGroup
 	animWG.Add(1)
 	go func() {
 		defer animWG.Done()
-		runAnimationLoop(ctx, stopRunning, interruptCh, footer, cfg.Anims, cmdLabel, startTime, cfg.Timing.LongRunningAfter)
+		runAnimationLoop(ctx, stopRunning, interruptCh, &childExited, footer, cfg.Anims, cmdLabel, startTime, cfg.Timing.LongRunningAfter)
 	}()
 
 	waitErr := cmd.Wait()
+	childExited.Store(true)
 	exitInfo := ExitInfoFromError(waitErr)
 
 	// Drain remaining PTY output cleanly, then close ptmx so reader cannot leak.
@@ -251,6 +253,7 @@ func runAnimationLoop(
 	ctx context.Context,
 	stop <-chan struct{},
 	interrupt <-chan struct{},
+	childExited *atomic.Bool,
 	footer *terminal.FooterRegion,
 	anims Animations,
 	cmdLabel string,
@@ -263,7 +266,7 @@ func runAnimationLoop(
 
 	for {
 		elapsed := time.Since(startTime)
-		if activeState == state.Running && longRunningAfter > 0 && elapsed >= longRunningAfter && anims.LongRunning != nil {
+		if activeState == state.Running && !childExited.Load() && longRunningAfter > 0 && elapsed >= longRunningAfter && anims.LongRunning != nil {
 			activeState = state.LongRunning
 			activeAnim = anims.LongRunning
 			frameIdx = 0
@@ -277,6 +280,13 @@ func runAnimationLoop(
 				delay = frame.Delay
 			}
 			frameIdx++
+		}
+
+		// Clamp frame sleep so slow-frame running GIFs transition promptly at longRunningAfter.
+		if activeState == state.Running && !childExited.Load() && longRunningAfter > 0 && elapsed < longRunningAfter && anims.LongRunning != nil {
+			if untilSwitch := longRunningAfter - elapsed; untilSwitch < delay {
+				delay = untilSwitch
+			}
 		}
 
 		status := state.FormatStatus(activeState, cmdLabel, elapsed, 0)

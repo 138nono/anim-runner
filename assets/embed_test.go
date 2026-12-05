@@ -8,8 +8,11 @@ import (
 	"github.com/138nono/anim-runner/internal/state"
 )
 
-func TestDefaultGIFsAreValid(t *testing.T) {
-	for _, s := range []state.State{state.Running, state.LongRunning, state.Success, state.Failure} {
+func TestDefaultGIFsAreValidAndDistinct(t *testing.T) {
+	states := state.All()
+	seen := make(map[state.State][]byte, len(states))
+
+	for _, s := range states {
 		data := DefaultGIF(s)
 		if len(data) == 0 {
 			t.Fatalf("DefaultGIF(%q) is empty", s)
@@ -21,5 +24,11 @@ func TestDefaultGIFsAreValid(t *testing.T) {
 		if len(decoded.Image) < 2 {
 			t.Errorf("DefaultGIF(%q) has %d frame(s), want animated GIF with >=2 frames", s, len(decoded.Image))
 		}
+		for prevState, prevData := range seen {
+			if bytes.Equal(data, prevData) {
+				t.Errorf("DefaultGIF(%q) has identical bytes to DefaultGIF(%q)", s, prevState)
+			}
+		}
+		seen[s] = data
 	}
 }
