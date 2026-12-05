@@ -8,9 +8,8 @@ import (
 )
 
 const (
-	exitCodeNotFound     = 127
-	exitCodeNotExec      = 126
-	exitCodeSignalOffset = 128
+	exitCodeNotFound = 127
+	exitCodeNotExec  = 126
 )
 
 // ExitInfo holds both the POSIX exit code and, if the child was terminated by a
@@ -29,20 +28,7 @@ func ExitInfoFromError(err error) ExitInfo {
 
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok {
-			if ws.Signaled() {
-				sig := ws.Signal()
-				return ExitInfo{
-					Code:   exitCodeSignalOffset + int(sig),
-					Signal: sig,
-				}
-			}
-			return ExitInfo{Code: ws.ExitStatus()}
-		}
-		if code := exitErr.ExitCode(); code >= 0 {
-			return ExitInfo{Code: code}
-		}
-		return ExitInfo{Code: 1}
+		return exitInfoFromExitError(exitErr)
 	}
 
 	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
