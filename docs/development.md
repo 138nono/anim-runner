@@ -161,6 +161,7 @@ git push -u origin main
 | コマンド | 内容 |
 | :--- | :--- |
 | `make build` | `./cmd/anim-runner` を `bin/anim-runner` にビルド |
+| `make build-cross` | `linux` / `darwin` / `windows`（`amd64` / `arm64`）の 6 ターゲットクロスビルドを検証 |
 | `make test` | `go test ./...` でユニットテストを実行 |
 | `make test-race` | `go test -race ./...` でデータ競合検出付きテストを実行 |
 | `make lint` | `golangci-lint run` で静的解析を実行 |
@@ -179,8 +180,24 @@ git push -u origin main
 - **実行ステップ**:
   1. `gofmt -l .` によるフォーマット差分チェック（未フォーマットファイルがあれば非ゼロで失敗）
   2. `go vet ./...`
-  3. `go test ./...`
+  3. `go test -race ./...`
   4. `golangci/golangci-lint-action@v7`（`version: v2.15`）による静的解析
   5. `go build ./...`
+  6. `linux`/`darwin`/`windows`（`amd64`/`arm64`）向けクロスコンパイル検証
 
-PR 作成前・Push 前にローカルで `make check` と `make build`（並行処理変更時は `make test-race` も）を実行することで、CI と同等の確認ができます。
+PR 作成前・Push 前にローカルで `make check`、`make test-race`、`make build-cross` を実行することで、CI と同等の確認ができます。
+
+---
+
+## 9. リリース手順（GoReleaser）
+
+`.goreleaser.yaml` と `.github/workflows/release.yml` により、`v*` タグの Push をトリガーに GitHub Releases が自動作成されます。
+
+1. `main` ブランチで `make check`・`make test-race`・`make build-cross` が通ることを確認する。
+2. 依存ライブラリを更新した場合は `THIRD_PARTY_NOTICES` を最新化する。
+3. セマンティックバージョンの注釈付きタグを作成して Push する：
+   ```bash
+   git tag -a v0.2.0 -m "Release v0.2.0"
+   git push origin v0.2.0
+   ```
+4. GitHub Actions の `Release` ワークフローが `go test -race ./...` を通過したあと、6 ターゲットのアーカイブ（`LICENSE` / `README.md` / `THIRD_PARTY_NOTICES` / `docs/config.example.toml` 同梱）と `checksums.txt` を公開します。

@@ -3,7 +3,19 @@
 `anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI アプリケーションです。  
 子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化することを目指します。
 
-> **現在のステータス**: コア機能実装済み（単発実行・透過シェルフック `init bash/zsh`・`config.toml` 設定・PTY/Passthrough 分離・デフォルト GIF 描画・中断復旧）
+> **現在のステータス**: Phase 3 完了（単発実行・透過シェルフック `init bash/zsh`・`config.toml` 設定・PTY/Passthrough 分離・デフォルト GIF 描画・中断復旧・GoReleaser リリース基盤）
+
+## インストール
+
+### `go install` でインストール（推奨）
+```bash
+go install github.com/138nono/anim-runner/cmd/anim-runner@latest
+```
+※ `$(go env GOPATH)/bin` に `PATH` が通っていることを確認してください。
+
+### GitHub Releases からバイナリを取得
+[Releases ページ](https://github.com/138nono/anim-runner/releases) からお使いの OS / アーキテクチャ（Linux / macOS / Windows の `amd64` / `arm64`）向けアーカイブをダウンロードし、`anim-runner` を `PATH` 配下へ配置します。
+※ PTY を用いた Managed Mode は Linux（WSL2 Ubuntu）/ macOS 等の Unix 系環境を対象としており、Windows ネイティブバイナリは安全に Passthrough Mode へフォールバックします。
 
 ## 開発環境
 
@@ -68,6 +80,9 @@ XDG Base Directory 準拠で `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_
 # バイナリを bin/anim-runner にビルド
 make build
 
+# 6 ターゲット（linux/darwin/windows × amd64/arm64）のクロスビルド検証
+make build-cross
+
 # または Go コマンドで全パッケージのビルド確認
 go build ./...
 ```
@@ -100,7 +115,8 @@ make clean
 anim-runner/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml                  # GitHub Actions CI 設定（fmt / vet / test -race / lint / build）
+│       ├── ci.yml                  # GitHub Actions CI 設定（fmt / vet / test -race / lint / build / cross-build）
+│       └── release.yml             # タグ Push 時の GoReleaser 自動リリース設定
 ├── assets/
 │   ├── embed.go                    # //go:embed によるデフォルト GIF 同梱
 │   ├── default_running.gif         # オリジナルドット絵 GIF（実行中）
@@ -125,17 +141,20 @@ anim-runner/
 ├── .gitattributes                  # 改行コード（LF）統一設定
 ├── .gitignore                      # Git 除外設定
 ├── .golangci.yml                   # golangci-lint (v2) 設定
+├── .goreleaser.yaml                # クロスコンパイル・リリースアーカイブ設定（GoReleaser v2）
 ├── AGENTS.md                       # 開発・設計・Git 運用ルール
 ├── LICENSE                         # MIT License（ソースコードおよび同梱 GIF アセット）
 ├── Makefile                        # 開発用タスク定義
 ├── README.md
+├── THIRD_PARTY_NOTICES             # 依存ライブラリのライセンス一覧
 ├── go.mod
 └── go.sum
 ```
 
 ## ライセンス
 
-本プロジェクトのソースコードおよびバイナリ同梱のオリジナルドット絵 GIF アセット（`assets/default_*.gif`）は、いずれも [MIT License](LICENSE) のもとで提供されます。
+本プロジェクトのソースコードおよびバイナリ同梱のオリジナルドット絵 GIF アセット（`assets/default_*.gif`）は、いずれも [MIT License](LICENSE) のもとで提供されます。  
+依存するサードパーティライブラリのライセンス一覧は [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES) に記載しています。
 
 ## ドキュメント
 
