@@ -6,7 +6,7 @@ tags:
   - golang
   - cli
   - spec
-status: 機能拡張済み（Phase 4）
+status: Sixel / Kitty グラフィックス対応済み（Phase 5）
 ---
 
 # anim-runner 要件定義・基本仕様書 (v2.2)
@@ -48,8 +48,12 @@ status: 機能拡張済み（Phase 4）
 
 ### 3.2 描画方式とフォーマット
 * **入力フォーマット**: GIFアニメーション（透過GIFの背景抜け処理に対応）
-* **レンダリング方式**: ハーフブロック文字（`▀` / `▄`）＋ ANSI 24bitフルカラー（TrueColor）
-* **事前コンパイル**: 子プロセスのCPU負荷を奪わないよう、起動時に全フレームをANSIエスケープ文字列へ変換（プリベイク）してメモリに保持する。
+* **レンダリング方式（マルチプロトコル対応：`auto` / `halfblock` / `sixel` / `kitty`）**:
+  * **`halfblock`（標準フォールバック）**: ハーフブロック文字（`▀` / `▄`）＋ ANSI 24bit フルカラー（TrueColor）
+  * **`sixel`**: DEC Sixel グラフィックスプロトコル（`P2=1` 透過背景・パレット量子化・RLE 圧縮・`DECSC`/`DECRC` カーソル制御）。Windows Terminal（v1.22+）・foot・mlterm 等に対応
+  * **`kitty`**: Kitty グラフィックスプロトコル（32bit RGBA・4096B チャンク分割・実行中プレースメント置換＆完了時履歴固定）。Kitty・WezTerm・Ghostty 等に対応
+  * **`auto`（デフォルト）**: 環境変数（`KITTY_WINDOW_ID` / `TERM_PROGRAM` / `WT_SESSION` / `TERM` 等）から非ブロッキングに自動判定し、不明時は安全な `halfblock` を選択する（Windows Terminal + WSL2 で `WT_SESSION` が未伝播の場合は `config.toml` の `renderer = "sixel"` または `--renderer sixel` で明示指定可能）
+* **事前コンパイル**: 子プロセスのCPU負荷を奪わないよう、起動時に全フレームを対象プロトコルのエスケープ文字列へ変換（プリベイク）してメモリに保持する。
 * **付帯情報**: アニメーションの横（または下）に現在のステートに応じたステータステキストを表示する。
 
 ### 3.3 発火タイミングと完了時の画面処理
@@ -108,7 +112,6 @@ $ go test -v ./...
 
 ## 6. 今後の拡張アイデア（Backlog）
 * ログ内の特定キーワード検知によるステート切り替え
-* Sixel / Kitty グラフィックスプロトコルへのレンダラー対応
 
 ---
 
@@ -174,7 +177,7 @@ anim-runner/
 ├── internal/
 │   ├── state/                    # ステート定義（running/long_running/success/failure）および表示時間管理
 │   ├── animation/                # GIFデコード、Disposal合成、リサイズ
-│   ├── renderer/                 # ハーフブロック（▀/▄）+ 24bit TrueColor プリベイク・ステータス合成
+│   ├── renderer/                 # マルチプロトコル（halfblock / sixel / kitty）プリベイク・ステータス合成
 │   ├── terminal/                 # TTY判定、端末サイズ取得、下部固定描画領域、端末復旧ガード
 │   ├── runner/                   # Managed Mode（PTY）と Passthrough Mode の実行・シグナル・ExitCode制御
 │   ├── config/                   # config.toml のロード、コマンド/サブコマンドマッチング
