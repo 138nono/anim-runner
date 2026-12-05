@@ -9,7 +9,7 @@ import (
 )
 
 func TestDefaultGIFsAreValid(t *testing.T) {
-	for _, s := range []state.State{state.Running, state.Success, state.Failure} {
+	for _, s := range []state.State{state.Running, state.LongRunning, state.Success, state.Failure} {
 		data := DefaultGIF(s)
 		if len(data) == 0 {
 			t.Fatalf("DefaultGIF(%q) is empty", s)
