@@ -26,23 +26,27 @@ type Config struct {
 
 // Defaults defines fallback animation and timing settings.
 type Defaults struct {
-	Height         int    `toml:"height"`
-	MinRunningMS   *int   `toml:"min_running_ms"`
-	FinalDisplayMS *int   `toml:"final_display_ms"`
-	RunningGIF     string `toml:"running_gif"`
-	SuccessGIF     string `toml:"success_gif"`
-	FailureGIF     string `toml:"failure_gif"`
+	Height             int    `toml:"height"`
+	MinRunningMS       *int   `toml:"min_running_ms"`
+	FinalDisplayMS     *int   `toml:"final_display_ms"`
+	LongRunningAfterMS *int   `toml:"long_running_after_ms"`
+	RunningGIF         string `toml:"running_gif"`
+	LongRunningGIF     string `toml:"long_running_gif"`
+	SuccessGIF         string `toml:"success_gif"`
+	FailureGIF         string `toml:"failure_gif"`
 }
 
 // CommandRule binds a command (and optional subcommands) to specific GIFs or passthrough behavior.
 type CommandRule struct {
-	Name        string   `toml:"name"`
-	Subcommands []string `toml:"subcommands"`
-	Passthrough bool     `toml:"passthrough"`
-	Height      int      `toml:"height"`
-	RunningGIF  string   `toml:"running_gif"`
-	SuccessGIF  string   `toml:"success_gif"`
-	FailureGIF  string   `toml:"failure_gif"`
+	Name               string   `toml:"name"`
+	Subcommands        []string `toml:"subcommands"`
+	Passthrough        bool     `toml:"passthrough"`
+	Height             int      `toml:"height"`
+	LongRunningAfterMS *int     `toml:"long_running_after_ms"`
+	RunningGIF         string   `toml:"running_gif"`
+	LongRunningGIF     string   `toml:"long_running_gif"`
+	SuccessGIF         string   `toml:"success_gif"`
+	FailureGIF         string   `toml:"failure_gif"`
 }
 
 // DefaultPath returns the XDG Base Directory compliant config path:
@@ -70,13 +74,15 @@ func DefaultPath(lookupEnv func(string) (string, bool), homeDir func() (string, 
 func DefaultConfig() *Config {
 	minRun := int(state.DefaultMinRunningDuration / time.Millisecond)
 	finalDisp := int(state.DefaultFinalDisplayDuration / time.Millisecond)
+	longAfter := int(state.DefaultLongRunningAfter / time.Millisecond)
 	home, _ := os.UserHomeDir()
 
 	return &Config{
 		Default: Defaults{
-			Height:         animation.DefaultTargetRows,
-			MinRunningMS:   &minRun,
-			FinalDisplayMS: &finalDisp,
+			Height:             animation.DefaultTargetRows,
+			MinRunningMS:       &minRun,
+			FinalDisplayMS:     &finalDisp,
+			LongRunningAfterMS: &longAfter,
 		},
 		Commands: []CommandRule{
 			{
@@ -147,6 +153,10 @@ func Parse(data []byte, baseDir string) (*Config, error) {
 		v := int(state.DefaultFinalDisplayDuration / time.Millisecond)
 		cfg.Default.FinalDisplayMS = &v
 	}
+	if cfg.Default.LongRunningAfterMS == nil {
+		v := int(state.DefaultLongRunningAfter / time.Millisecond)
+		cfg.Default.LongRunningAfterMS = &v
+	}
 	if !md.IsDefined("commands") {
 		cfg.Commands = DefaultConfig().Commands
 	}
@@ -171,14 +181,19 @@ func (c *Config) resolvePath(raw string) string {
 func (c *Config) defaultTiming() state.Timing {
 	minMS := int(state.DefaultMinRunningDuration / time.Millisecond)
 	finalMS := int(state.DefaultFinalDisplayDuration / time.Millisecond)
+	longMS := int(state.DefaultLongRunningAfter / time.Millisecond)
 	if c.Default.MinRunningMS != nil {
 		minMS = max(0, *c.Default.MinRunningMS)
 	}
 	if c.Default.FinalDisplayMS != nil {
 		finalMS = max(0, *c.Default.FinalDisplayMS)
 	}
+	if c.Default.LongRunningAfterMS != nil {
+		longMS = max(0, *c.Default.LongRunningAfterMS)
+	}
 	return state.Timing{
-		MinRunning:   time.Duration(minMS) * time.Millisecond,
-		FinalDisplay: time.Duration(finalMS) * time.Millisecond,
+		MinRunning:       time.Duration(minMS) * time.Millisecond,
+		FinalDisplay:     time.Duration(finalMS) * time.Millisecond,
+		LongRunningAfter: time.Duration(longMS) * time.Millisecond,
 	}
 }

@@ -6,7 +6,7 @@ tags:
   - golang
   - cli
   - spec
-status: リリース基盤整備済み（Phase 3）
+status: 機能拡張済み（Phase 4）
 ---
 
 # anim-runner 要件定義・基本仕様書 (v2.2)
@@ -37,13 +37,14 @@ status: リリース基盤整備済み（Phase 3）
 ## 3. ステート（状態）と画面演出要件
 
 ### 3.1 ステートの種類
-初期実装では以下の3ステートを採用し、将来的にステート（長時間実行時の `long_running` 等）を追加しやすい拡張性を持たせる。
+以下の 4 ステートを備え、長時間実行コマンドの演出切り替えにも対応する。
 
 | ステート | 発火条件・タイミング | 表示内容イメージ |
 | :--- | :--- | :--- |
-| **`running`** | コマンド実行中 | 実行中GIF ＋ コマンド名・経過時間（例: `Running: go build (1.2s)`） |
-| **`success`** | Exit Code `0` で正常終了時 | 成功GIF（エフェクト） ＋ 成功メッセージ・所要時間 |
-| **`failure`** | Exit Code `0以外` で異常終了時 | 失敗GIF（エフェクト） ＋ 失敗メッセージ・Exit Code |
+| **`running`** | コマンド実行開始時 | 実行中 GIF ＋ コマンド名・経過時間（例: `Running: go build (1.2s)`） |
+| **`long_running`** | 実行時間が閾値（デフォルト 5 秒、`long_running_after_ms` で設定可）を超過時 | 長時間実行 GIF ＋ 継続メッセージ・経過時間（例: `Still running: docker build . (6.5s)`） |
+| **`success`** | Exit Code `0` で正常終了時 | 成功 GIF（エフェクト） ＋ 成功メッセージ・所要時間 |
+| **`failure`** | Exit Code `0以外` で異常終了時 | 失敗 GIF（エフェクト） ＋ 失敗メッセージ・Exit Code |
 
 ### 3.2 描画方式とフォーマット
 * **入力フォーマット**: GIFアニメーション（透過GIFの背景抜け処理に対応）
@@ -106,7 +107,7 @@ $ go test -v ./...
 ---
 
 ## 6. 今後の拡張アイデア（Backlog）
-* 新規ステートの追加（一定時間経過で切り替わる `long_running` や、ログ内の特定キーワード検知による切り替え）
+* ログ内の特定キーワード検知によるステート切り替え
 * Sixel / Kitty グラフィックスプロトコルへのレンダラー対応
 
 ---
@@ -162,14 +163,16 @@ TUIフレームワークは使用せず、ANSIエスケープシーケンスの�
 anim-runner/
 ├── cmd/
 │   └── anim-runner/
-│       └── main.go               # エントリポイント、標準flag解析、モード分岐、ExitCode返却
+│       ├── main.go               # エントリポイント、標準flag解析、モード分岐、ExitCode返却
+│       └── preview.go            # `anim-runner preview` サブコマンド
 ├── assets/
 │   ├── embed.go                  # //go:embed によるデフォルトGIFのバイナリ同梱
 │   ├── default_running.gif       # デフォルトGIF（実行中）
+│   ├── default_long_running.gif  # デフォルトGIF（長時間実行中）
 │   ├── default_success.gif       # デフォルトGIF（成功時）
 │   └── default_failure.gif       # デフォルトGIF（失敗時）
 ├── internal/
-│   ├── state/                    # ステート定義（running/success/failure）および表示時間管理
+│   ├── state/                    # ステート定義（running/long_running/success/failure）および表示時間管理
 │   ├── animation/                # GIFデコード、Disposal合成、リサイズ
 │   ├── renderer/                 # ハーフブロック（▀/▄）+ 24bit TrueColor プリベイク・ステータス合成
 │   ├── terminal/                 # TTY判定、端末サイズ取得、下部固定描画領域、端末復旧ガード

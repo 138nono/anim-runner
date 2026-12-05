@@ -24,13 +24,16 @@ const ptyDrainTimeout = 100 * time.Millisecond
 
 // Animations bundles pre-baked animations for each lifecycle state.
 type Animations struct {
-	Running *renderer.PrebakedAnimation
-	Success *renderer.PrebakedAnimation
-	Failure *renderer.PrebakedAnimation
+	Running     *renderer.PrebakedAnimation
+	LongRunning *renderer.PrebakedAnimation
+	Success     *renderer.PrebakedAnimation
+	Failure     *renderer.PrebakedAnimation
 }
 
 func (a Animations) forState(s state.State) *renderer.PrebakedAnimation {
 	switch s {
+	case state.LongRunning:
+		return a.LongRunning
 	case state.Success:
 		return a.Success
 	case state.Failure:
@@ -42,7 +45,7 @@ func (a Animations) forState(s state.State) *renderer.PrebakedAnimation {
 
 func (a Animations) maxRows() int {
 	m := 0
-	for _, anim := range []*renderer.PrebakedAnimation{a.Running, a.Success, a.Failure} {
+	for _, anim := range []*renderer.PrebakedAnimation{a.Running, a.LongRunning, a.Success, a.Failure} {
 		if anim != nil && anim.Rows > m {
 			m = anim.Rows
 		}
@@ -185,16 +188,18 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 		}
 	}()
 
-	// Running-state animation loop goroutine.
+	// Running-state animation loop goroutine (transitions to long_running after threshold).
+	var childExited atomic.Bool
 	stopRunning := make(chan struct{})
 	var animWG sync.WaitGroup
 	animWG.Add(1)
 	go func() {
 		defer animWG.Done()
-		runAnimationLoop(ctx, stopRunning, interruptCh, footer, cfg.Anims.Running, state.Running, cmdLabel, startTime, 0)
+		runAnimationLoop(ctx, stopRunning, interruptCh, &childExited, footer, cfg.Anims, cmdLabel, startTime, cfg.Timing.LongRunningAfter)
 	}()
 
 	waitErr := cmd.Wait()
+	childExited.Store(true)
 	exitInfo := ExitInfoFromError(waitErr)
 
 	// Drain remaining PTY output cleanly, then close ptmx so reader cannot leak.
@@ -248,26 +253,43 @@ func runAnimationLoop(
 	ctx context.Context,
 	stop <-chan struct{},
 	interrupt <-chan struct{},
+	childExited *atomic.Bool,
 	footer *terminal.FooterRegion,
-	anim *renderer.PrebakedAnimation,
-	st state.State,
+	anims Animations,
 	cmdLabel string,
 	startTime time.Time,
-	exitCode int,
+	longRunningAfter time.Duration,
 ) {
+	activeState := state.Running
+	activeAnim := anims.Running
 	frameIdx := 0
+
 	for {
+		elapsed := time.Since(startTime)
+		if activeState == state.Running && !childExited.Load() && longRunningAfter > 0 && elapsed >= longRunningAfter && anims.LongRunning != nil {
+			activeState = state.LongRunning
+			activeAnim = anims.LongRunning
+			frameIdx = 0
+		}
+
 		var frame renderer.PrebakedFrame
 		delay := 100 * time.Millisecond
-		if anim != nil && len(anim.Frames) > 0 {
-			frame = anim.FrameAt(frameIdx)
+		if activeAnim != nil && len(activeAnim.Frames) > 0 {
+			frame = activeAnim.FrameAt(frameIdx)
 			if frame.Delay > 0 {
 				delay = frame.Delay
 			}
 			frameIdx++
 		}
 
-		status := state.FormatStatus(st, cmdLabel, time.Since(startTime), exitCode)
+		// Clamp frame sleep so slow-frame running GIFs transition promptly at longRunningAfter.
+		if activeState == state.Running && !childExited.Load() && longRunningAfter > 0 && elapsed < longRunningAfter && anims.LongRunning != nil {
+			if untilSwitch := longRunningAfter - elapsed; untilSwitch < delay {
+				delay = untilSwitch
+			}
+		}
+
+		status := state.FormatStatus(activeState, cmdLabel, elapsed, 0)
 		lines := renderer.ComposeLines(frame, status, footer.Width())
 		footer.RenderFooter(lines)
 

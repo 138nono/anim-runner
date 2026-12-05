@@ -13,8 +13,11 @@ height = 6
 min_running_ms = 250
 # 完了アニメーション（success / failure）の再生時間（ms）
 final_display_ms = 450
+# running から long_running へ切り替わるまでの経過時間（ms、0 で無効化）
+long_running_after_ms = 5000
 # 空文字の場合はバイナリ同梱のデフォルトGIFを使用（~/ や config.toml からの相対パス指定可）
 running_gif = ""
+long_running_gif = ""
 success_gif = ""
 failure_gif = ""
 
@@ -23,12 +26,14 @@ failure_gif = ""
 name = "go"
 subcommands = ["build", "test", "vet"]
 
-# 特定サブコマンドだけ別GIF・高さに上書きする例
+# 特定サブコマンドだけ別GIF・高さ・長時間閾値に上書きする例
 # [[commands]]
 # name = "go"
 # subcommands = ["test"]
 # height = 8
+# long_running_after_ms = 3000
 # running_gif = "~/.config/anim-runner/gifs/test_running.gif"
+# long_running_gif = "~/.config/anim-runner/gifs/test_long_running.gif"
 # success_gif = "~/.config/anim-runner/gifs/test_success.gif"
 # failure_gif = "~/.config/anim-runner/gifs/test_failure.gif"
 
