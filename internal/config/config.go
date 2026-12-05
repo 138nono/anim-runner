@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/138nono/anim-runner/internal/animation"
+	"github.com/138nono/anim-runner/internal/renderer"
 	"github.com/138nono/anim-runner/internal/state"
 	"github.com/BurntSushi/toml"
 )
@@ -26,6 +27,7 @@ type Config struct {
 
 // Defaults defines fallback animation and timing settings.
 type Defaults struct {
+	Renderer           string `toml:"renderer"`
 	Height             int    `toml:"height"`
 	MinRunningMS       *int   `toml:"min_running_ms"`
 	FinalDisplayMS     *int   `toml:"final_display_ms"`
@@ -41,6 +43,7 @@ type CommandRule struct {
 	Name               string   `toml:"name"`
 	Subcommands        []string `toml:"subcommands"`
 	Passthrough        bool     `toml:"passthrough"`
+	Renderer           string   `toml:"renderer"`
 	Height             int      `toml:"height"`
 	LongRunningAfterMS *int     `toml:"long_running_after_ms"`
 	RunningGIF         string   `toml:"running_gif"`
@@ -79,6 +82,7 @@ func DefaultConfig() *Config {
 
 	return &Config{
 		Default: Defaults{
+			Renderer:           string(renderer.ModeAuto),
 			Height:             animation.DefaultTargetRows,
 			MinRunningMS:       &minRun,
 			FinalDisplayMS:     &finalDisp,
@@ -140,6 +144,25 @@ func Parse(data []byte, baseDir string) (*Config, error) {
 
 	for _, key := range md.Undecoded() {
 		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("unknown config key %q", key.String()))
+	}
+
+	if strings.TrimSpace(cfg.Default.Renderer) == "" {
+		cfg.Default.Renderer = string(renderer.ModeAuto)
+	} else {
+		mode, rerr := renderer.ParseMode(cfg.Default.Renderer)
+		if rerr != nil {
+			return nil, fmt.Errorf("default.renderer: %w", rerr)
+		}
+		cfg.Default.Renderer = string(mode)
+	}
+	for i := range cfg.Commands {
+		if strings.TrimSpace(cfg.Commands[i].Renderer) != "" {
+			mode, rerr := renderer.ParseMode(cfg.Commands[i].Renderer)
+			if rerr != nil {
+				return nil, fmt.Errorf("commands[%d].renderer: %w", i, rerr)
+			}
+			cfg.Commands[i].Renderer = string(mode)
+		}
 	}
 
 	if cfg.Default.Height <= 0 {

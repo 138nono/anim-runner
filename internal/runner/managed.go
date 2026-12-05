@@ -53,6 +53,15 @@ func (a Animations) maxRows() int {
 	return m
 }
 
+func (a Animations) cleanupSequence() string {
+	for _, anim := range []*renderer.PrebakedAnimation{a.Running, a.LongRunning, a.Success, a.Failure} {
+		if seq := anim.CleanupSequence(); seq != "" {
+			return seq
+		}
+	}
+	return ""
+}
+
 // ManagedConfig configures Managed PTY execution.
 type ManagedConfig struct {
 	Out      io.Writer
@@ -105,6 +114,7 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	}
 
 	footer := terminal.NewFooterRegion(out, termW)
+	footer.SetCleanupSequence(cfg.Anims.cleanupSequence())
 	_ = footer.Start()
 	defer footer.Restore()
 
@@ -234,7 +244,7 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	if finalAnim != nil {
 		finalFrame = finalAnim.FinalFrame()
 	}
-	finalLines := renderer.ComposeLines(finalFrame, finalStatus, footer.Width())
+	finalLines := renderer.ComposeFinalLines(finalFrame, finalStatus, footer.Width())
 	footer.Finish(finalLines)
 
 	// Shut down signal/resize/reader goroutines cleanly.
