@@ -206,17 +206,95 @@ func TestRunManaged_PTYSuccessAndFailure(t *testing.T) {
 			t.Errorf("expected Success status at completion, got %q", got)
 		}
 	})
+
+	t.Run("long_running disabled when LongRunningAfter is zero", func(t *testing.T) {
+		var out bytes.Buffer
+		code := RunManaged(context.Background(), "sh", []string{"-c", "sleep 0.15; echo ok"}, ManagedConfig{
+			Out:    &out,
+			Width:  80,
+			Height: 24,
+			Timing: state.Timing{
+				MinRunning:       20 * time.Millisecond,
+				FinalDisplay:     20 * time.Millisecond,
+				LongRunningAfter: 0,
+			},
+			Anims: anims,
+		}, PassthroughIO{Stdout: &out, Stderr: &out})
+
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		if strings.Contains(out.String(), "Still running:") {
+			t.Errorf("should not transition to Still running when LongRunningAfter == 0")
+		}
+	})
+
+	t.Run("fast command does not transition to long_running after exit during MinRunning", func(t *testing.T) {
+		var out bytes.Buffer
+		code := RunManaged(context.Background(), "sh", []string{"-c", "echo instant"}, ManagedConfig{
+			Out:    &out,
+			Width:  80,
+			Height: 24,
+			Timing: state.Timing{
+				MinRunning:       150 * time.Millisecond,
+				FinalDisplay:     20 * time.Millisecond,
+				LongRunningAfter: 30 * time.Millisecond,
+			},
+			Anims: anims,
+		}, PassthroughIO{Stdout: &out, Stderr: &out})
+
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		if strings.Contains(out.String(), "Still running:") {
+			t.Errorf("child already exited; should not transition to Still running during MinRunning grace period")
+		}
+	})
+
+	t.Run("slow-frame running GIF clamps timer to transition promptly at LongRunningAfter", func(t *testing.T) {
+		slowAnims := anims
+		slowRunning := *anims.Running
+		slowRunning.Frames = []renderer.PrebakedFrame{
+			{
+				Lines: anims.Running.Frames[0].Lines,
+				Width: anims.Running.Frames[0].Width,
+				Delay: 2 * time.Second,
+			},
+		}
+		slowAnims.Running = &slowRunning
+
+		var out bytes.Buffer
+		code := RunManaged(context.Background(), "sh", []string{"-c", "sleep 0.2; echo slow-ok"}, ManagedConfig{
+			Out:    &out,
+			Width:  80,
+			Height: 24,
+			Timing: state.Timing{
+				MinRunning:       20 * time.Millisecond,
+				FinalDisplay:     20 * time.Millisecond,
+				LongRunningAfter: 50 * time.Millisecond,
+			},
+			Anims: slowAnims,
+		}, PassthroughIO{Stdout: &out, Stderr: &out})
+
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		if !strings.Contains(out.String(), "Still running:") {
+			t.Errorf("expected prompt transition to Still running despite 2s frame delay")
+		}
+	})
 }
 
 func TestRun_InvalidCustomGIFWarnsAndFallsBackToDefault(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run(context.Background(), Options{
-		Command:         "sh",
-		Args:            []string{"-c", "echo fallback-ok; exit 3"},
-		ForceManaged:    true,
-		RunningGIFPath:  "/nonexistent/path/bad.gif",
-		Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
-		UseCustomTiming: true,
+		Command:            "sh",
+		Args:               []string{"-c", "echo fallback-ok; exit 3"},
+		ForceManaged:       true,
+		RunningGIFPath:     "/nonexistent/path/bad.gif",
+		LongRunningGIFPath: "/nonexistent/path/bad_long.gif",
+		Timing:             state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+		UseCustomTiming:    true,
 		IO: PassthroughIO{
 			Stdout: &stdout,
 			Stderr: &stderr,
@@ -226,19 +304,33 @@ func TestRun_InvalidCustomGIFWarnsAndFallsBackToDefault(t *testing.T) {
 		t.Fatalf("exit code = %d, want 3", code)
 	}
 	if !strings.Contains(stderr.String(), "warning: failed to load running gif") {
-		t.Errorf("expected stderr warning for broken custom GIF, got %q", stderr.String())
+		t.Errorf("expected stderr warning for broken running GIF, got %q", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "warning: failed to load long_running gif") {
+		t.Errorf("expected stderr warning for broken long_running GIF, got %q", stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "fallback-ok") || !strings.Contains(stdout.String(), "Failed (exit 3):") {
 		t.Errorf("expected default GIF managed output, got %q", stdout.String())
 	}
 }
 
-func TestClampTargetRows(t *testing.T) {
-	if got := clampTargetRows(8); got != 4 {
-		t.Errorf("clampTargetRows(8) = %d, want 4", got)
+func TestRun_OnlyLongRunningAfterSetPreservesTiming(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), Options{
+		Command:      "sh",
+		Args:         []string{"-c", "sleep 0.15; echo timing-ok"},
+		ForceManaged: true,
+		Timing:       state.Timing{LongRunningAfter: 40 * time.Millisecond},
+		IO: PassthroughIO{
+			Stdout: &stdout,
+			Stderr: &stderr,
+		},
+	})
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
 	}
-	if got := clampTargetRows(3); got != 2 {
-		t.Errorf("clampTargetRows(3) = %d, want 2", got)
+	if !strings.Contains(stdout.String(), "Still running:") {
+		t.Errorf("expected LongRunningAfter=40ms to be preserved without being overwritten by DefaultTiming()")
 	}
 }
 
