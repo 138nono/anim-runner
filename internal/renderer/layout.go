@@ -67,6 +67,10 @@ func composeHalfBlockLines(frame PrebakedFrame, status string, termWidth int) []
 	return out
 }
 
+// composeKittyLines pre-allocates `rows-1` blank lines first (ensuring the
+// viewport has scrolled down to fit all `rows` lines before `C=1` placement),
+// then moves up to the top of the footer in `out[rows-1]`, emits the Kitty APC,
+// writes side status text, and returns the cursor to row `rows-1`.
 func composeKittyLines(frame PrebakedFrame, status string, termWidth int, final bool) []string {
 	rows := max(1, frame.Rows)
 	escape := frame.Escape
@@ -75,37 +79,44 @@ func composeKittyLines(frame PrebakedFrame, status string, termWidth int, final 
 	}
 	if escape == "" {
 		if status == "" {
-			return nil
+			return []string{KittyCleanupSeq}
 		}
-		return []string{truncateWidth(status, termWidth)}
+		return []string{KittyCleanupSeq + truncateWidth(status, termWidth)}
 	}
 
 	graphicBlockWidth := len(leftMargin) + frame.Width
 	if termWidth > 0 && graphicBlockWidth > termWidth {
-		return []string{truncateWidth(status, termWidth)}
+		return []string{KittyCleanupSeq + truncateWidth(status, termWidth)}
 	}
 
 	statusRow := rows / 2
 	statusText := formatSideStatus(status, graphicBlockWidth, termWidth)
-	skipGraphic := ""
-	if frame.Width > 0 {
-		skipGraphic = fmt.Sprintf("\x1b[%dC", frame.Width)
-	}
 
 	out := make([]string, rows)
-	for i := 0; i < rows; i++ {
-		var sb strings.Builder
-		sb.WriteString(leftMargin)
-		if i == 0 {
-			sb.WriteString(escape)
-		}
-		sb.WriteString(skipGraphic)
-		if i == statusRow && statusText != "" {
-			sb.WriteString(statusGap)
-			sb.WriteString(statusText)
-		}
-		out[i] = sb.String()
+	var sb strings.Builder
+	if rows > 1 {
+		fmt.Fprintf(&sb, "\x1b[%dA\r", rows-1)
+	} else {
+		sb.WriteByte('\r')
 	}
+	sb.WriteString(leftMargin)
+	sb.WriteString(escape)
+
+	curRow := 0
+	if statusText != "" {
+		if statusRow > 0 {
+			fmt.Fprintf(&sb, "\x1b[%dB", statusRow)
+			curRow = statusRow
+		}
+		statusCol := graphicBlockWidth + len(statusGap) + 1
+		fmt.Fprintf(&sb, "\x1b[%dG%s%s", statusCol, statusText, ansiReset)
+	}
+
+	if rem := (rows - 1) - curRow; rem > 0 {
+		fmt.Fprintf(&sb, "\x1b[%dB", rem)
+	}
+
+	out[rows-1] = sb.String()
 	return out
 }
 

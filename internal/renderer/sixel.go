@@ -63,6 +63,24 @@ func encodeSixel(img *image.RGBA) string {
 		}
 
 		for colorIdx, ci := range activeColors {
+			// Find the rightmost column with a non-zero mask for this color;
+			// with P2=1 (transparent background), trailing '?' pixels can be omitted.
+			lastX := -1
+			for x := w - 1; x >= 0; x-- {
+				for dy := 0; dy < maxDy; dy++ {
+					if int(indexed[(yBase+dy)*w+x]) == ci {
+						lastX = x
+						break
+					}
+				}
+				if lastX >= 0 {
+					break
+				}
+			}
+			if lastX < 0 {
+				continue
+			}
+
 			if colorIdx > 0 {
 				// Graphics carriage return: overlay next color on the same 6px band.
 				buf.WriteByte('$')
@@ -72,7 +90,7 @@ func encodeSixel(img *image.RGBA) string {
 
 			var prevChar byte
 			runLen := 0
-			for x := 0; x < w; x++ {
+			for x := 0; x <= lastX; x++ {
 				var mask byte
 				for dy := 0; dy < maxDy; dy++ {
 					if int(indexed[(yBase+dy)*w+x]) == ci {
@@ -177,9 +195,9 @@ func buildSixelIndexed(img *image.RGBA) ([]rgb, []int16) {
 				idx++
 				continue
 			}
-			rq := int(c.r) * 5 / 255
-			gq := int(c.g) * 5 / 255
-			bq := int(c.b) * 5 / 255
+			rq := (int(c.r)*5 + 127) / 255
+			gq := (int(c.g)*5 + 127) / 255
+			bq := (int(c.b)*5 + 127) / 255
 			slot := rq*36 + gq*6 + bq
 			ci := cubeIdx[slot]
 			if ci < 0 {

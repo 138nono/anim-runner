@@ -50,6 +50,22 @@ func ResolveMode(mode Mode, lookupEnv func(string) (string, bool)) Mode {
 	termVal := strings.ToLower(get("TERM"))
 	termProg := strings.ToLower(get("TERM_PROGRAM"))
 
+	// Guard against terminal multiplexers and IDE integrated terminals that
+	// inherit parent env vars (WT_SESSION / KITTY_WINDOW_ID) but strip or do
+	// not pass through Sixel / Kitty APC sequences by default.
+	if get("TMUX") != "" ||
+		get("STY") != "" ||
+		get("ZELLIJ") != "" ||
+		strings.HasPrefix(termVal, "tmux") ||
+		strings.HasPrefix(termVal, "screen") ||
+		get("VSCODE_INJECTION") != "" ||
+		termProg == "vscode" ||
+		termProg == "cursor" ||
+		termProg == "apple_terminal" ||
+		termProg == "jetbrains-jediterm" {
+		return ModeHalfBlock
+	}
+
 	// Kitty Graphics Protocol capable terminals.
 	if get("KITTY_WINDOW_ID") != "" ||
 		termVal == "xterm-kitty" ||

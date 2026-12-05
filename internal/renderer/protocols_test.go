@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"encoding/base64"
 	"image"
 	"image/color"
 	"strings"
@@ -42,22 +43,45 @@ func TestParseAndResolveMode(t *testing.T) {
 	if got := ResolveMode(ModeAuto, envMap(map[string]string{"TERM": "xterm-256color"})); got != ModeHalfBlock {
 		t.Errorf("xterm-256color resolved to %q, want halfblock", got)
 	}
-	// Explicit mode always overrides environment.
-	if got := ResolveMode(ModeSixel, envMap(map[string]string{"KITTY_WINDOW_ID": "1"})); got != ModeSixel {
+
+	// Multiplexers and IDE terminals must fall back to halfblock even when
+	// inheriting parent env vars like WT_SESSION or KITTY_WINDOW_ID.
+	guardedEnvs := []struct {
+		name string
+		env  map[string]string
+	}{
+		{name: "tmux inside kitty", env: map[string]string{"TMUX": "/tmp/tmux-1000/default,1,0", "KITTY_WINDOW_ID": "1"}},
+		{name: "screen inside WT", env: map[string]string{"STY": "1234.pts-0", "WT_SESSION": "guid"}},
+		{name: "zellij inside foot", env: map[string]string{"ZELLIJ": "0", "TERM": "foot"}},
+		{name: "vscode inheriting WT_SESSION", env: map[string]string{"TERM_PROGRAM": "vscode", "WT_SESSION": "guid"}},
+		{name: "vscode injection inheriting kitty", env: map[string]string{"VSCODE_INJECTION": "1", "KITTY_WINDOW_ID": "2"}},
+	}
+	for _, tc := range guardedEnvs {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ResolveMode(ModeAuto, envMap(tc.env)); got != ModeHalfBlock {
+				t.Errorf("ResolveMode(auto, %s) = %q, want halfblock", tc.name, got)
+			}
+		})
+	}
+
+	// Explicit mode always overrides environment (including tmux/vscode).
+	if got := ResolveMode(ModeSixel, envMap(map[string]string{"TMUX": "1", "KITTY_WINDOW_ID": "1"})); got != ModeSixel {
 		t.Errorf("explicit ModeSixel resolved to %q, want sixel", got)
 	}
 }
 
-func TestPrebakeAndCompose_SixelExactAndQuantized(t *testing.T) {
-	// 12x12 image with repeated horizontal pixels to trigger RLE (!12...) and transparency.
-	img := image.NewRGBA(image.Rect(0, 0, 12, 12))
-	for x := 0; x < 12; x++ {
+func TestPrebakeAndCompose_SixelExactQuantizedAndEdgeCases(t *testing.T) {
+	// 12x7 image (non-multiple of 6) with opaque pixels on left half only to verify
+	// RLE, trailing '?' trimming, and non-6-multiple height handling.
+	img := image.NewRGBA(image.Rect(0, 0, 12, 7))
+	for x := 0; x < 6; x++ {
 		img.SetRGBA(x, 0, color.RGBA{255, 0, 0, 255})
 	}
+	img.SetRGBA(0, 6, color.RGBA{0, 255, 0, 255})
 
 	seq := &animation.Sequence{
 		Width:  12,
-		Height: 12,
+		Height: 7,
 		Cols:   8,
 		Rows:   4,
 		Frames: []animation.Frame{{Image: img, Delay: 80 * time.Millisecond}},
@@ -72,11 +96,15 @@ func TestPrebakeAndCompose_SixelExactAndQuantized(t *testing.T) {
 	}
 
 	esc := pre.FrameAt(0).Escape
-	if !strings.HasPrefix(esc, "\x1bP0;1;q\"1;1;12;12") {
+	if !strings.HasPrefix(esc, "\x1bP0;1;q\"1;1;12;7") {
 		t.Errorf("sixel header missing transparent P2=1 raster: %q", esc)
 	}
-	if !strings.Contains(esc, "!12") {
-		t.Errorf("expected RLE run !12 in sixel payload: %q", esc)
+	if !strings.Contains(esc, "!6@") {
+		t.Errorf("expected RLE run !6@ in sixel payload: %q", esc)
+	}
+	// Trailing '?' pixels after x=5 in band 0 must be trimmed (no "!6?").
+	if strings.Contains(esc, "!6?") {
+		t.Errorf("expected trailing transparent '?' pixels to be trimmed: %q", esc)
 	}
 	if !strings.HasSuffix(esc, "\x1b\\") {
 		t.Errorf("sixel sequence must end with ST")
@@ -86,6 +114,11 @@ func TestPrebakeAndCompose_SixelExactAndQuantized(t *testing.T) {
 	if len(lines) != 4 {
 		t.Fatalf("len(sixel lines) = %d, want 4", len(lines))
 	}
+	for i := 0; i < 3; i++ {
+		if lines[i] != "" {
+			t.Errorf("sixel pre-allocation line %d = %q, want empty", i, lines[i])
+		}
+	}
 	lastLine := lines[3]
 	if !strings.Contains(lastLine, "\x1b7") || !strings.Contains(lastLine, "\x1b8") {
 		t.Errorf("sixel layout must guard cursor with DECSC/DECRC: %q", lastLine)
@@ -94,25 +127,37 @@ func TestPrebakeAndCompose_SixelExactAndQuantized(t *testing.T) {
 		t.Errorf("sixel layout missing status text")
 	}
 
-	// Verify >255 unique opaque colors triggers 6x6x6 cube quantization cleanly.
+	// All-transparent frame should emit minimal valid empty transparent sixel.
+	emptyImg := image.NewRGBA(image.Rect(0, 0, 8, 6))
+	emptyEsc := encodeSixel(emptyImg)
+	if emptyEsc != "\x1bP0;1;q\"1;1;8;6\x1b\\" {
+		t.Errorf("all-transparent sixel = %q", emptyEsc)
+	}
+
+	// Verify >255 unique opaque colors triggers 6x6x6 cube quantization with rounding
+	// (e.g. 254 rounds to 255 -> 100%, not truncated to 204 -> 80%).
 	manyImg := image.NewRGBA(image.Rect(0, 0, 20, 20))
 	for y := 0; y < 20; y++ {
 		for x := 0; x < 20; x++ {
 			manyImg.SetRGBA(x, y, color.RGBA{uint8(x * 12), uint8(y * 12), uint8((x + y) * 6), 255})
 		}
 	}
+	manyImg.SetRGBA(0, 0, color.RGBA{254, 254, 254, 255})
 	qEsc := encodeSixel(manyImg)
 	if !strings.HasPrefix(qEsc, "\x1bP0;1;q\"1;1;20;20") || !strings.HasSuffix(qEsc, "\x1b\\") {
 		t.Errorf("quantized sixel output malformed")
 	}
+	if !strings.Contains(qEsc, ";2;100;100;100") {
+		t.Errorf("expected 254,254,254 to round to 100%% white in 6x6x6 cube quantization")
+	}
 }
 
-func TestPrebakeAndCompose_KittyChunkingAndCleanup(t *testing.T) {
-	// 40x40 RGBA = 6400 raw bytes -> >8500 base64 chars -> multi-chunk Kitty APC.
+func TestPrebakeAndCompose_KittyChunkingPreAllocationAndNarrowCleanup(t *testing.T) {
+	// 40x40 RGBA = 6400 raw bytes -> 8536 base64 chars -> 3 Kitty APC chunks (4096 + 4096 + 344).
 	img := image.NewRGBA(image.Rect(0, 0, 40, 40))
 	for y := 0; y < 40; y++ {
 		for x := 0; x < 40; x++ {
-			img.SetRGBA(x, y, color.RGBA{56, 189, 248, 200})
+			img.SetRGBA(x, y, color.RGBA{56, 189, 248, 255})
 		}
 	}
 
@@ -133,19 +178,68 @@ func TestPrebakeAndCompose_KittyChunkingAndCleanup(t *testing.T) {
 	}
 
 	f := pre.FinalFrame()
-	if !strings.Contains(f.Escape, "i=19991,p=1,C=1,q=2,m=1;") || !strings.Contains(f.Escape, "\x1b_Gm=0;") {
-		t.Errorf("live kitty escape missing replaceable multi-chunk headers")
+	if !strings.Contains(f.Escape, "i=19991,p=1,C=1,q=2,m=1;") {
+		t.Errorf("live kitty escape missing first replaceable header")
+	}
+	if !strings.Contains(f.Escape, "\x1b_Gq=2,m=1;") || !strings.Contains(f.Escape, "\x1b_Gq=2,m=0;") {
+		t.Errorf("kitty continuation chunks must include q=2")
 	}
 	if !strings.HasPrefix(f.FinalEscape, KittyCleanupSeq) || strings.Contains(f.FinalEscape[len(KittyCleanupSeq):], "i=19991") {
 		t.Errorf("final kitty escape must clean up live ID and emit unnumbered placement")
 	}
 
+	// Verify chunk lengths (non-final chunks must be 4096B / multiple of 4) and base64 decode integrity.
+	parts := strings.Split(f.Escape, "\x1b\\")
+	var b64Joined strings.Builder
+	chunkCount := 0
+	for _, p := range parts {
+		if p == "" {
+			continue
+		}
+		semi := strings.IndexByte(p, ';')
+		if semi < 0 {
+			t.Fatalf("malformed kitty APC chunk: %q", p)
+		}
+		payload := p[semi+1:]
+		isMore := strings.Contains(p[:semi], "m=1")
+		if isMore && (len(payload) != kittyChunkSize || len(payload)%4 != 0) {
+			t.Errorf("non-final kitty chunk len = %d, want %d (multiple of 4)", len(payload), kittyChunkSize)
+		}
+		b64Joined.WriteString(payload)
+		chunkCount++
+	}
+	if chunkCount < 2 {
+		t.Fatalf("expected multi-chunk kitty payload, got %d chunk(s)", chunkCount)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(b64Joined.String())
+	if err != nil {
+		t.Fatalf("concatenated kitty base64 decode failed: %v", err)
+	}
+	if len(decoded) != 40*40*4 {
+		t.Fatalf("decoded RGBA len = %d, want %d", len(decoded), 40*40*4)
+	}
+
+	// Verify pre-allocation of rows-1 empty lines before C=1 placement in out[rows-1].
 	liveLines := ComposeLines(f, "Running: build", 80)
 	finalLines := ComposeFinalLines(f, "Success: build", 80)
 	if len(liveLines) != 5 || len(finalLines) != 5 {
 		t.Fatalf("kitty line counts = (%d, %d), want (5, 5)", len(liveLines), len(finalLines))
 	}
-	if !strings.Contains(finalLines[0], KittyCleanupSeq) {
+	for i := 0; i < 4; i++ {
+		if liveLines[i] != "" || finalLines[i] != "" {
+			t.Errorf("kitty pre-allocation line %d should be empty", i)
+		}
+	}
+	if !strings.HasPrefix(liveLines[4], "\x1b[4A\r") {
+		t.Errorf("kitty last line must move up rows-1 before C=1 placement: %q", liveLines[4][:20])
+	}
+	if !strings.Contains(finalLines[4], KittyCleanupSeq) {
 		t.Errorf("final kitty lines missing cleanup sequence")
+	}
+
+	// Narrow terminal fallback must still emit KittyCleanupSeq to clear live placement.
+	narrow := ComposeLines(f, "Running: build", 5)
+	if len(narrow) != 1 || !strings.HasPrefix(narrow[0], KittyCleanupSeq) {
+		t.Errorf("narrow kitty fallback must prepend KittyCleanupSeq, got %q", narrow)
 	}
 }
