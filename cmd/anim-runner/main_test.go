@@ -51,6 +51,16 @@ func TestParseCLI(t *testing.T) {
 			t.Errorf("version output = %q", stdout.String())
 		}
 	})
+
+	t.Run("formatVersion includes commit and date when injected", func(t *testing.T) {
+		origVer, origCommit, origDate := version, commit, date
+		t.Cleanup(func() { version, commit, date = origVer, origCommit, origDate })
+
+		version, commit, date = "1.2.3", "abc1234", "2026-12-05"
+		if got := formatVersion(); got != "anim-runner 1.2.3 (abc1234, 2026-12-05)" {
+			t.Errorf("formatVersion() = %q", got)
+		}
+	})
 }
 
 func TestInitSubcommand(t *testing.T) {

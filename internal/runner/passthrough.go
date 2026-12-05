@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"sync"
-	"syscall"
 )
 
 // PassthroughIO holds the standard streams for Passthrough Mode.
@@ -58,7 +57,7 @@ func RunPassthroughResult(ctx context.Context, command string, args []string, st
 	// group and already receives Ctrl+C directly from the terminal driver.
 	// Forward SIGTERM and SIGHUP, which may be directed specifically at anim-runner.
 	sigCh := make(chan os.Signal, 4)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(sigCh, passthroughNotifySignals()...)
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -67,7 +66,7 @@ func RunPassthroughResult(ctx context.Context, command string, args []string, st
 		for {
 			select {
 			case sig := <-sigCh:
-				if sig == syscall.SIGINT {
+				if isPassthroughNonForwardedSignal(sig) {
 					continue
 				}
 				if cmd.Process != nil {

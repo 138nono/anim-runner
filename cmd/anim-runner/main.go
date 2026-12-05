@@ -7,11 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/138nono/anim-runner/internal/animation"
 	"github.com/138nono/anim-runner/internal/config"
@@ -19,8 +16,22 @@ import (
 	"github.com/138nono/anim-runner/internal/shell"
 )
 
-// version can be overridden at build time via `-ldflags "-X main.version=..."`.
-var version = "0.2.0"
+// Build metadata injected via `-ldflags "-X main.version=... -X main.commit=... -X main.date=..."`.
+var (
+	version = "0.2.0"
+	commit  = ""
+	date    = ""
+)
+
+func formatVersion() string {
+	if commit != "" && date != "" {
+		return fmt.Sprintf("anim-runner %s (%s, %s)", version, commit, date)
+	}
+	if commit != "" {
+		return fmt.Sprintf("anim-runner %s (%s)", version, commit)
+	}
+	return fmt.Sprintf("anim-runner %s", version)
+}
 
 type cliConfig struct {
 	configPath  string
@@ -191,7 +202,7 @@ func runMainResult(args []string, stdout, stderr io.Writer) runner.ExitInfo {
 	}
 
 	if cliCfg.showVersion {
-		_, _ = fmt.Fprintf(stdout, "anim-runner %s\n", version)
+		_, _ = fmt.Fprintln(stdout, formatVersion())
 		return runner.ExitInfo{Code: 0}
 	}
 
@@ -266,14 +277,6 @@ func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.
 
 func main() {
 	res := runMainResult(os.Args[1:], os.Stdout, os.Stderr)
-	if res.Signal != 0 {
-		// Re-raise the child's terminating signal after terminal restoration so parent
-		// shells observe WIFSIGNALED (e.g. aborting `for` loops on Ctrl+C).
-		signal.Reset(res.Signal)
-		_ = syscall.Kill(os.Getpid(), res.Signal)
-		// Allow the kernel to deliver the process-directed signal before falling back
-		// to os.Exit in case the signal is ignored.
-		time.Sleep(100 * time.Millisecond)
-	}
+	reraiseSignal(res.Signal)
 	os.Exit(res.Code)
 }
