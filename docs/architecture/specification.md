@@ -6,7 +6,7 @@ tags:
   - golang
   - cli
   - spec
-status: コア機能実装済み（Phase 2）
+status: リリース基盤整備済み（Phase 3）
 ---
 
 # anim-runner 要件定義・基本仕様書 (v2.2)
@@ -180,10 +180,15 @@ anim-runner/
 │   ├── architecture/
 │   │   └── specification.md
 │   └── development.md
-├── .github/workflows/ci.yml
+├── .github/workflows/
+│   ├── ci.yml
+│   └── release.yml
+├── .goreleaser.yaml
 ├── AGENTS.md
+├── LICENSE
 ├── Makefile
 ├── README.md
+├── THIRD_PARTY_NOTICES
 ├── go.mod
 └── go.sum
 ```
