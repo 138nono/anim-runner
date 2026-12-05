@@ -143,6 +143,7 @@ TUIフレームワークは使用せず、ANSIエスケープシーケンスの�
 | **アセット同梱** | `embed` | 標準 | BSD-3-Clause | デフォルトGIFファイルをバイナリへ直接埋め込む。 |
 | **画像リサイズ** | `golang.org/x/image/draw` | 準標準 | BSD-3-Clause | ターミナル幅に合わせた画像縮小（`NearestNeighbor` / `BiLinear`）。 |
 | **TTY判定・画面幅取得** | `golang.org/x/term` | 準標準 | BSD-3-Clause | パイプ・裏実行時の自動バイパス判定（`IsTerminal`）と端末サイズ取得。 |
+| **端末ピクセルサイズ取得** | `golang.org/x/sys/unix` | 準標準 | BSD-3-Clause | Unix `TIOCGWINSZ` による 1 セルあたりピクセル寸法取得（Sixel / Kitty 描画用）。 |
 | **文字幅計算** | `github.com/mattn/go-runewidth` | 外部 | MIT | 日本語や絵文字を含むステータステキストの表示セル幅計算（描画崩れ防止）。 |
 | **TOMLパーサー** | `github.com/BurntSushi/toml` | 外部 | MIT | `config.toml` の読み込みと構造体マッピング（設定機能実装時に導入）。 |
 

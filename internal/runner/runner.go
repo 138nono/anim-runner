@@ -126,10 +126,14 @@ func ConfigureAnimationOptions(targetRows int, mode renderer.Mode, ttyFD uintptr
 	animOpts.CellPixelH = cellH
 
 	if mode == renderer.ModeSixel {
-		if exact {
-			animOpts.MaxPixelH = max(12, animOpts.TargetRows*cellH-2)
-		} else {
-			animOpts.MaxPixelH = max(12, max(1, animOpts.TargetRows-1)*cellH)
+		// Sixel renders in 6px vertical bands; floor height below rows*cellH so
+		// the final band never touches or scrolls past the bottom row.
+		animOpts.PixelHeightBand = 6
+		animOpts.PixelHeightMargin = 1
+		if !exact {
+			// When TIOCGWINSZ pixel size is unavailable (e.g. WSL2 ConPTY 0x0),
+			// cap pixel height conservatively for small-font terminals (~12px/row).
+			animOpts.MaxPixelHPerRow = 12
 		}
 	}
 	return animOpts
