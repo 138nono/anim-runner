@@ -2,6 +2,7 @@ package state
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -9,9 +10,10 @@ import (
 type State string
 
 const (
-	Running State = "running"
-	Success State = "success"
-	Failure State = "failure"
+	Running     State = "running"
+	LongRunning State = "long_running"
+	Success     State = "success"
+	Failure     State = "failure"
 )
 
 const (
@@ -19,20 +21,38 @@ const (
 	DefaultMinRunningDuration = 250 * time.Millisecond
 	// DefaultFinalDisplayDuration keeps the completion animation playing briefly before settling.
 	DefaultFinalDisplayDuration = 450 * time.Millisecond
+	// DefaultLongRunningAfter switches from running to long_running after this elapsed time.
+	DefaultLongRunningAfter = 5 * time.Second
 )
 
 // Timing configures lifecycle display durations.
 type Timing struct {
-	MinRunning   time.Duration
-	FinalDisplay time.Duration
+	MinRunning       time.Duration
+	FinalDisplay     time.Duration
+	LongRunningAfter time.Duration
 }
 
 // DefaultTiming returns the standard display durations for interactive runs.
 func DefaultTiming() Timing {
 	return Timing{
-		MinRunning:   DefaultMinRunningDuration,
-		FinalDisplay: DefaultFinalDisplayDuration,
+		MinRunning:       DefaultMinRunningDuration,
+		FinalDisplay:     DefaultFinalDisplayDuration,
+		LongRunningAfter: DefaultLongRunningAfter,
 	}
+}
+
+// All returns all supported lifecycle states in display order.
+func All() []State {
+	return []State{Running, LongRunning, Success, Failure}
+}
+
+// Parse converts a state name string to a validated State.
+func Parse(raw string) (State, error) {
+	s := State(strings.ToLower(strings.TrimSpace(raw)))
+	if !s.Valid() {
+		return "", fmt.Errorf("unknown state %q (supported: running, long_running, success, failure)", raw)
+	}
+	return s, nil
 }
 
 // FromExitCode maps a child process exit code to Success or Failure.
@@ -46,7 +66,7 @@ func FromExitCode(code int) State {
 // Valid reports whether s is a known lifecycle state.
 func (s State) Valid() bool {
 	switch s {
-	case Running, Success, Failure:
+	case Running, LongRunning, Success, Failure:
 		return true
 	default:
 		return false
@@ -59,6 +79,8 @@ func FormatStatus(s State, command string, elapsed time.Duration, exitCode int) 
 	switch s {
 	case Running:
 		return fmt.Sprintf("Running: %s (%s)", command, secs)
+	case LongRunning:
+		return fmt.Sprintf("Still running: %s (%s)", command, secs)
 	case Success:
 		return fmt.Sprintf("Success: %s (%s)", command, secs)
 	case Failure:
