@@ -168,3 +168,15 @@ func TestFooterRegion_PendingCapAndResume(t *testing.T) {
 	}
 	fr.Restore()
 }
+
+func TestMaxAnimationRows(t *testing.T) {
+	if got := MaxAnimationRows(8, 6); got != 4 {
+		t.Errorf("MaxAnimationRows(8, 6) = %d, want 4", got)
+	}
+	if got := MaxAnimationRows(3, 6); got != 2 {
+		t.Errorf("MaxAnimationRows(3, 6) = %d, want 2", got)
+	}
+	if got := MaxAnimationRows(0, 6); got != 6 {
+		t.Errorf("MaxAnimationRows(0, 6) = %d, want fallback 6", got)
+	}
+}

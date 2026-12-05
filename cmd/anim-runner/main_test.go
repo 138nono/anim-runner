@@ -6,8 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/138nono/anim-runner/assets"
 	"github.com/138nono/anim-runner/internal/config"
+	"github.com/138nono/anim-runner/internal/state"
 )
 
 func TestParseCLI(t *testing.T) {
@@ -157,5 +160,113 @@ func TestMergeOptions_HookModeAndPrecedence(t *testing.T) {
 	}
 	if opts2.SuccessGIFPath != "/cfg/ok.gif" {
 		t.Errorf("SuccessGIFPath = %q, want config value", opts2.SuccessGIFPath)
+	}
+
+	opts3 := mergeOptions(cliConfig{
+		command:             "go",
+		cmdArgs:             []string{"test"},
+		longRunningGIF:      "/cli/long.gif",
+		longRunningAfter:    3 * time.Second,
+		longRunningAfterSet: true,
+	}, resolvedMatched, &bytes.Buffer{}, &bytes.Buffer{})
+	if opts3.LongRunningGIFPath != "/cli/long.gif" {
+		t.Errorf("LongRunningGIFPath = %q, want /cli/long.gif", opts3.LongRunningGIFPath)
+	}
+	if opts3.Timing.LongRunningAfter != 3*time.Second {
+		t.Errorf("LongRunningAfter = %v, want 3s", opts3.Timing.LongRunningAfter)
+	}
+
+	// Explicit --long-running-after 0 must override a non-zero config value.
+	resolvedWithLong := config.Resolved{
+		Matched: true,
+		Height:  6,
+		Timing:  state.Timing{LongRunningAfter: 5 * time.Second},
+	}
+	opts4 := mergeOptions(cliConfig{
+		command:             "go",
+		cmdArgs:             []string{"test"},
+		longRunningAfter:    0,
+		longRunningAfterSet: true,
+	}, resolvedWithLong, &bytes.Buffer{}, &bytes.Buffer{})
+	if opts4.Timing.LongRunningAfter != 0 {
+		t.Errorf("explicit --long-running-after 0 got %v, want 0", opts4.Timing.LongRunningAfter)
+	}
+}
+
+func TestPreviewSubcommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := runMain([]string{"preview", "--state", "long_running", "--duration", "30ms"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("preview exit code = %d, stderr = %q", code, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "Still running: preview (long_running)") {
+		t.Errorf("preview output missing expected status: %q", out)
+	}
+	if !strings.Contains(out, "\x1b[?25h") {
+		t.Errorf("preview did not restore cursor")
+	}
+
+	var allOut, allErr bytes.Buffer
+	if allCode := runMain([]string{"preview", "--state", "all", "--duration", "15ms"}, &allOut, &allErr); allCode != 0 {
+		t.Fatalf("preview all exit code = %d, stderr = %q", allCode, allErr.String())
+	}
+	if !strings.Contains(allOut.String(), "Failed (exit 1): preview (failure)") {
+		t.Errorf("preview all missing final failure state")
+	}
+
+	// --gif previews a custom GIF file cleanly.
+	tmp := t.TempDir()
+	customGIF := filepath.Join(tmp, "custom.gif")
+	if err := os.WriteFile(customGIF, assets.DefaultGIF(state.Running), 0o644); err != nil {
+		t.Fatalf("write custom gif: %v", err)
+	}
+	var gifOut, gifErr bytes.Buffer
+	if gifCode := runMain([]string{"preview", "--gif", customGIF, "--duration", "20ms"}, &gifOut, &gifErr); gifCode != 0 {
+		t.Fatalf("preview --gif exit code = %d, stderr = %q", gifCode, gifErr.String())
+	}
+	if !strings.Contains(gifOut.String(), "custom.gif") {
+		t.Errorf("preview --gif output missing gif label: %q", gifOut.String())
+	}
+
+	// --config applies [default].height and configured GIFs; CLI --height overrides it.
+	cfgPath := filepath.Join(tmp, "config.toml")
+	cfgTOML := "[default]\nheight = 10\nrunning_gif = \"" + filepath.ToSlash(customGIF) + "\"\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgTOML), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	var cfgOut, cfgErr bytes.Buffer
+	if cfgCode := runMain([]string{"preview", "--config", cfgPath, "--state", "running", "--duration", "20ms"}, &cfgOut, &cfgErr); cfgCode != 0 {
+		t.Fatalf("preview --config exit code = %d, stderr = %q", cfgCode, cfgErr.String())
+	}
+	if !strings.Contains(cfgOut.String(), "custom.gif") {
+		t.Errorf("preview --config did not use configured running_gif: %q", cfgOut.String())
+	}
+	// Final rendered block for height=10 should have >= 10 graphic rows after the last clear.
+	if got := strings.Count(cfgOut.String(), "\r\n"); got < 10 {
+		t.Errorf("preview --config height=10 rendered too few lines (%d)", got)
+	}
+
+	// Strict CLI validation cases must all return exit code 2.
+	invalidCases := []struct {
+		name string
+		args []string
+	}{
+		{name: "invalid state", args: []string{"preview", "--state", "invalid"}},
+		{name: "extra positional arg", args: []string{"preview", "long_running"}},
+		{name: "gif and config together", args: []string{"preview", "--gif", customGIF, "--config", cfgPath}},
+		{name: "missing gif path", args: []string{"preview", "--gif", filepath.Join(tmp, "missing.gif")}},
+		{name: "zero height", args: []string{"preview", "--height", "0"}},
+		{name: "negative height", args: []string{"preview", "--height", "-3"}},
+		{name: "zero duration", args: []string{"preview", "--duration", "0"}},
+		{name: "negative duration", args: []string{"preview", "--duration", "-1s"}},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var o, e bytes.Buffer
+			if c := runMain(tc.args, &o, &e); c != 2 {
+				t.Errorf("runMain(%v) = %d, want 2 (stderr=%q)", tc.args, c, e.String())
+			}
+		})
 	}
 }
