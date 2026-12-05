@@ -3,7 +3,7 @@
 `anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI アプリケーションです。  
 子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化することを目指します。
 
-> **現在のステータス**: Phase 3 完了（単発実行・透過シェルフック `init bash/zsh`・`config.toml` 設定・PTY/Passthrough 分離・デフォルト GIF 描画・中断復旧・GoReleaser リリース基盤）
+> **現在のステータス**: Phase 4 完了（単発実行・透過シェルフック `init bash/zsh`・`config.toml`・`long_running` ステート・`preview` コマンド・PTY/Passthrough 分離・デフォルト GIF 描画・GoReleaser リリース基盤）
 
 ## インストール
 
@@ -47,14 +47,26 @@ make build
 # 任意のコマンドをラップして実行
 ./bin/anim-runner -- go test -v ./...
 
-# カスタム GIF や高さ（ターミナル行数）を指定
-./bin/anim-runner --height 8 --running-gif ./my.gif -- make test
+# カスタム GIF や高さ・長時間実行切り替え時間を指定
+./bin/anim-runner --height 8 --long-running-after 3s --running-gif ./my.gif -- make test
 
 # アニメーションを無効化して素通し実行
 ./bin/anim-runner --no-anim -- ls -la
 ```
 
-### 2. 透過ラッパーモード（日常利用）
+### 2. アニメーションのプレビュー（`preview`）
+同梱 GIF や手元のカスタム GIF の見え方をターミナル上で即座に確認できます：
+
+```bash
+# 全 4 ステート（running / long_running / success / failure）を順にプレビュー
+./bin/anim-runner preview
+
+# 特定ステートやカスタム GIF をプレビュー
+./bin/anim-runner preview --state long_running --duration 3s
+./bin/anim-runner preview --gif ./my.gif --height 8
+```
+
+### 3. 透過ラッパーモード（日常利用）
 `anim-runner` を `PATH` に配置（または `--bin` で絶対パス指定）したうえで、シェル設定に 1 行追加します：
 
 ```bash
@@ -71,7 +83,7 @@ eval "$(./bin/anim-runner init bash --bin "$PWD/bin/anim-runner")"
 go test -v ./...
 ```
 
-### 3. 設定ファイル（`config.toml`）
+### 4. 設定ファイル（`config.toml`）
 XDG Base Directory 準拠で `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_HOME` があれば優先）を読み込みます。未配置でもデフォルト設定とバイナリ同梱 GIF でそのまま動作します。設定の雛形は [`docs/config.example.toml`](docs/config.example.toml) を参照してください。
 
 ## ビルド方法
@@ -120,11 +132,13 @@ anim-runner/
 ├── assets/
 │   ├── embed.go                    # //go:embed によるデフォルト GIF 同梱
 │   ├── default_running.gif         # オリジナルドット絵 GIF（実行中）
+│   ├── default_long_running.gif    # オリジナルドット絵 GIF（長時間実行中）
 │   ├── default_success.gif         # オリジナルドット絵 GIF（成功時）
 │   └── default_failure.gif         # オリジナルドット絵 GIF（失敗時）
 ├── cmd/
 │   └── anim-runner/
-│       └── main.go                 # CLI エントリポイント（単発実行 / init bash|zsh / --hook）
+│       ├── main.go                 # CLI エントリポイント（単発実行 / init bash|zsh / --hook）
+│       └── preview.go              # `anim-runner preview` サブコマンド
 ├── internal/
 │   ├── animation/                  # GIF デコード・Disposal 合成・リサイズ
 │   ├── config/                     # XDG 準拠 config.toml ロード・コマンド/サブコマンドマッチング
