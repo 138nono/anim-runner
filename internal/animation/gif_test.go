@@ -108,3 +108,71 @@ func TestDecodeGIF_InvalidInput(t *testing.T) {
 		t.Fatal("DecodeBytes(invalid) = nil, want error")
 	}
 }
+
+func TestDecodeGIF_SixelBandFloorAndWideShrink(t *testing.T) {
+	pal := color.Palette{color.RGBA{255, 0, 0, 255}}
+
+	// Exact cellH=19, TargetRows=5 -> reserved 95px -> ((95-1)/6)*6 = 90px (15 bands < 95px).
+	sq := image.NewPaletted(image.Rect(0, 0, 32, 32), pal)
+	sqData := encodeTestGIF(t, &gif.GIF{
+		Image:  []*image.Paletted{sq},
+		Delay:  []int{10},
+		Config: image.Config{Width: 32, Height: 32},
+	})
+	seq, err := DecodeBytes(sqData, Options{
+		TargetRows:        5,
+		MaxCols:           24,
+		CellPixelW:        10,
+		CellPixelH:        19,
+		PixelHeightBand:   6,
+		PixelHeightMargin: 1,
+	})
+	if err != nil {
+		t.Fatalf("DecodeBytes(exact sixel) error = %v", err)
+	}
+	if seq.Height%6 != 0 || seq.Height >= seq.Rows*19 {
+		t.Errorf("exact sixel Height=%d for Rows=%d (cellH=19), want multiple of 6 and < %d", seq.Height, seq.Rows, seq.Rows*19)
+	}
+
+	// Wide GIF (100x20) shrunk by MaxCols=20 -> rows shrinks to 2 -> height must stay < rows*cellH.
+	wide := image.NewPaletted(image.Rect(0, 0, 100, 20), pal)
+	wideData := encodeTestGIF(t, &gif.GIF{
+		Image:  []*image.Paletted{wide},
+		Delay:  []int{10},
+		Config: image.Config{Width: 100, Height: 20},
+	})
+	wideSeq, err := DecodeBytes(wideData, Options{
+		TargetRows:        6,
+		MaxCols:           20,
+		CellPixelW:        10,
+		CellPixelH:        19,
+		PixelHeightBand:   6,
+		PixelHeightMargin: 1,
+	})
+	if err != nil {
+		t.Fatalf("DecodeBytes(wide sixel) error = %v", err)
+	}
+	if wideSeq.Rows >= 6 {
+		t.Errorf("expected wide GIF rows to shrink below 6, got %d", wideSeq.Rows)
+	}
+	if wideSeq.Height%6 != 0 || wideSeq.Height >= wideSeq.Rows*19 {
+		t.Errorf("wide sixel Height=%d for Rows=%d, want multiple of 6 and < %d", wideSeq.Height, wideSeq.Rows, wideSeq.Rows*19)
+	}
+
+	// Non-exact small-font cap (MaxPixelHPerRow=12) at TargetRows=1 -> Height must be 6 (< 12).
+	oneRow, err := DecodeBytes(sqData, Options{
+		TargetRows:        1,
+		MaxCols:           24,
+		CellPixelW:        9,
+		CellPixelH:        18,
+		MaxPixelHPerRow:   12,
+		PixelHeightBand:   6,
+		PixelHeightMargin: 1,
+	})
+	if err != nil {
+		t.Fatalf("DecodeBytes(1-row small font) error = %v", err)
+	}
+	if oneRow.Height != 6 {
+		t.Errorf("1-row small-font sixel Height = %d, want 6", oneRow.Height)
+	}
+}

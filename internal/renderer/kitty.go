@@ -17,25 +17,36 @@ const (
 )
 
 // encodeKitty encodes an RGBA image using the Kitty Graphics Protocol (f=32).
-// When replaceable is true, it assigns a fixed image/placement ID so subsequent
-// frames replace the active placement in-place without leaving scrollback ghosts.
-// When replaceable is false, it deletes the live ID first and emits an unnumbered
-// placement suitable for preserving the final static frame in terminal scrollback.
 func encodeKitty(img *image.RGBA, cols, rows int, replaceable bool) string {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w <= 0 || h <= 0 {
 		return ""
 	}
+	encoded := base64.StdEncoding.EncodeToString(extractNonPremultipliedRGBA(img))
+	return formatKittyChunks(encoded, w, h, cols, rows, replaceable)
+}
+
+// encodeKittyPair encodes the RGBA payload once and produces both the live
+// replaceable APC sequence and the permanent scrollback final APC sequence.
+func encodeKittyPair(img *image.RGBA, cols, rows int) (liveEsc, finalEsc string) {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return "", ""
+	}
+	encoded := base64.StdEncoding.EncodeToString(extractNonPremultipliedRGBA(img))
+	return formatKittyChunks(encoded, w, h, cols, rows, true),
+		formatKittyChunks(encoded, w, h, cols, rows, false)
+}
+
+func formatKittyChunks(encoded string, w, h, cols, rows int, replaceable bool) string {
 	if cols <= 0 {
 		cols = 1
 	}
 	if rows <= 0 {
 		rows = 1
 	}
-
-	raw := extractNonPremultipliedRGBA(img)
-	encoded := base64.StdEncoding.EncodeToString(raw)
 
 	var buf bytes.Buffer
 	if !replaceable {
@@ -61,7 +72,7 @@ func encodeKitty(img *image.RGBA, cols, rows int, replaceable bool) string {
 					w, h, cols, rows, more, chunk)
 			}
 		} else {
-			fmt.Fprintf(&buf, "\x1b_Gm=%d;%s\x1b\\", more, chunk)
+			fmt.Fprintf(&buf, "\x1b_Gq=2,m=%d;%s\x1b\\", more, chunk)
 		}
 	}
 

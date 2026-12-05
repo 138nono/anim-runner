@@ -89,13 +89,15 @@ func PrebakeWithOptions(seq *animation.Sequence, opts PrebakeOptions) (*Prebaked
 			})
 
 		case ModeKitty:
-			var finalEsc string
+			var liveEsc, finalEsc string
 			if isLast {
-				finalEsc = encodeKitty(f.Image, cols, rows, false)
+				liveEsc, finalEsc = encodeKittyPair(f.Image, cols, rows)
+			} else {
+				liveEsc = encodeKitty(f.Image, cols, rows, true)
 			}
 			frames = append(frames, PrebakedFrame{
 				Mode:        ModeKitty,
-				Escape:      encodeKitty(f.Image, cols, rows, true),
+				Escape:      liveEsc,
 				FinalEscape: finalEsc,
 				Rows:        rows,
 				Width:       cols,

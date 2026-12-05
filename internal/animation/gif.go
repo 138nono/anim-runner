@@ -26,12 +26,14 @@ const (
 
 // Options configures GIF decoding and resizing.
 type Options struct {
-	TargetRows    int
-	MaxCols       int
-	CellPixelW    int
-	CellPixelH    int
-	MaxPixelH     int
-	MinFrameDelay time.Duration
+	TargetRows        int
+	MaxCols           int
+	CellPixelW        int
+	CellPixelH        int
+	MaxPixelHPerRow   int
+	PixelHeightMargin int
+	PixelHeightBand   int
+	MinFrameDelay     time.Duration
 }
 
 // DefaultOptions returns standard animation decode options (half-block: 1x2 pixels per cell).
@@ -193,13 +195,24 @@ func computeTargetDimensions(srcW, srcH int, opts Options) (cols, rows, pixelW, 
 		return cols, rows, pixelW, pixelH
 	}
 
-	pixelH = rows * opts.CellPixelH
-	if opts.MaxPixelH > 0 && pixelH > opts.MaxPixelH {
-		pixelH = opts.MaxPixelH
+	effCellH := opts.CellPixelH
+	if opts.MaxPixelHPerRow > 0 && opts.MaxPixelHPerRow < effCellH {
+		effCellH = opts.MaxPixelHPerRow
 	}
-	if pixelH < 2 {
-		pixelH = 2
+
+	maxH := rows*effCellH - opts.PixelHeightMargin
+	if opts.PixelHeightBand > 1 {
+		maxH = (maxH / opts.PixelHeightBand) * opts.PixelHeightBand
 	}
+	if maxH < 1 {
+		if opts.PixelHeightBand > 1 {
+			maxH = opts.PixelHeightBand
+		} else {
+			maxH = 2
+		}
+	}
+
+	pixelH = maxH
 	pixelW = int(math.Round(float64(srcW) * float64(pixelH) / float64(srcH)))
 	if pixelW < 1 {
 		pixelW = 1
@@ -207,6 +220,12 @@ func computeTargetDimensions(srcW, srcH int, opts Options) (cols, rows, pixelW, 
 	if maxW := cols * opts.CellPixelW; maxW > 0 && pixelW > maxW {
 		pixelW = maxW
 		pixelH = int(math.Round(float64(srcH) * float64(pixelW) / float64(srcW)))
+		if opts.PixelHeightBand > 1 && pixelH >= opts.PixelHeightBand {
+			pixelH = (pixelH / opts.PixelHeightBand) * opts.PixelHeightBand
+		}
+		if pixelH > maxH {
+			pixelH = maxH
+		}
 		if pixelH < 2 {
 			pixelH = 2
 		}
