@@ -36,6 +36,8 @@ type previewItem struct {
 func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitInfo {
 	var (
 		stateArg    string
+		rendererRaw string
+		rendererSet bool
 		gifPath     string
 		configPath  string
 		heightRows  int
@@ -47,6 +49,7 @@ func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitIn
 	fs := flag.NewFlagSet("anim-runner preview", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&stateArg, "state", "all", "state to preview (all, running, long_running, success, failure)")
+	fs.StringVar(&rendererRaw, "renderer", "", "graphics renderer backend (auto, halfblock, sixel, kitty)")
 	fs.StringVar(&gifPath, "gif", "", "path to a custom GIF file to preview")
 	fs.StringVar(&configPath, "config", "", "path to config.toml to preview configured default GIFs (when omitted, previews bundled default GIFs)")
 	fs.IntVar(&heightRows, "height", animation.DefaultTargetRows, "animation height in terminal rows")
@@ -66,12 +69,24 @@ func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitIn
 
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "renderer":
+			rendererSet = true
 		case "height":
 			heightSet = true
 		case "duration":
 			durationSet = true
 		}
 	})
+
+	var cliRenderer renderer.Mode
+	if rendererSet {
+		m, rerr := renderer.ParseMode(rendererRaw)
+		if rerr != nil {
+			_, _ = fmt.Fprintf(stderr, "anim-runner preview: %v\n", rerr)
+			return runner.ExitInfo{Code: 2}
+		}
+		cliRenderer = m
+	}
 
 	if fs.NArg() > 0 {
 		fs.Usage()
@@ -116,20 +131,24 @@ func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitIn
 		termW, termH = terminal.Size(ttyFD)
 	}
 
-	animOpts := animation.DefaultOptions()
-	switch {
-	case heightSet:
-		animOpts.TargetRows = heightRows
-	case configPath != "" && resolved.Height > 0:
-		animOpts.TargetRows = resolved.Height
-	default:
-		animOpts.TargetRows = heightRows
-	}
-	if maxRows := terminal.MaxAnimationRows(termH, animation.DefaultTargetRows); animOpts.TargetRows > maxRows {
-		animOpts.TargetRows = maxRows
+	targetRows := heightRows
+	if !heightSet && configPath != "" && resolved.Height > 0 {
+		targetRows = resolved.Height
 	}
 
-	items, err := buildPreviewItems(stateArg, gifPath, resolved, animOpts)
+	reqRenderer := renderer.ModeAuto
+	if configPath != "" && resolved.Renderer != "" {
+		reqRenderer = resolved.Renderer
+	}
+	if rendererSet {
+		reqRenderer = cliRenderer
+	}
+	concreteRenderer := renderer.ResolveMode(reqRenderer, os.LookupEnv)
+
+	animOpts := runner.ConfigureAnimationOptions(targetRows, concreteRenderer, ttyFD, hasTTY, termH)
+	preOpts := renderer.PrebakeOptions{Mode: concreteRenderer}
+
+	items, err := buildPreviewItems(stateArg, gifPath, resolved, animOpts, preOpts)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "anim-runner preview: %v\n", err)
 		return runner.ExitInfo{Code: 2}
@@ -168,6 +187,9 @@ func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitIn
 	}()
 
 	footer := terminal.NewFooterRegion(stdout, termW)
+	if len(items) > 0 {
+		footer.SetCleanupSequence(items[0].anim.CleanupSequence())
+	}
 	_ = footer.Start()
 	defer footer.Restore()
 
@@ -197,7 +219,7 @@ func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitIn
 	if len(items) > 0 {
 		last := items[len(items)-1]
 		finalStatus := state.FormatStatus(last.state, last.label, duration, previewExitCode(last.state))
-		lines := renderer.ComposeLines(last.anim.FinalFrame(), finalStatus, footer.Width())
+		lines := renderer.ComposeFinalLines(last.anim.FinalFrame(), finalStatus, footer.Width())
 		footer.Finish(lines)
 	} else {
 		footer.Restore()
@@ -206,13 +228,13 @@ func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitIn
 	return runner.ExitInfo{Code: 0}
 }
 
-func buildPreviewItems(stateArg, gifPath string, resolved config.Resolved, animOpts animation.Options) ([]previewItem, error) {
+func buildPreviewItems(stateArg, gifPath string, resolved config.Resolved, animOpts animation.Options, preOpts renderer.PrebakeOptions) ([]previewItem, error) {
 	if gifPath != "" {
 		seq, err := animation.DecodeFile(gifPath, animOpts)
 		if err != nil {
 			return nil, err
 		}
-		pre, err := renderer.Prebake(seq)
+		pre, err := renderer.PrebakeWithOptions(seq, preOpts)
 		if err != nil {
 			return nil, err
 		}
@@ -245,7 +267,7 @@ func buildPreviewItems(stateArg, gifPath string, resolved config.Resolved, animO
 	items := make([]previewItem, 0, len(states))
 	for _, st := range states {
 		customPath := configuredPreviewGIF(resolved, st)
-		pre, err := loadPreviewAnimation(customPath, st, animOpts)
+		pre, err := loadPreviewAnimation(customPath, st, animOpts, preOpts)
 		if err != nil {
 			return nil, err
 		}
@@ -277,7 +299,7 @@ func configuredPreviewGIF(resolved config.Resolved, st state.State) string {
 	}
 }
 
-func loadPreviewAnimation(customPath string, st state.State, animOpts animation.Options) (*renderer.PrebakedAnimation, error) {
+func loadPreviewAnimation(customPath string, st state.State, animOpts animation.Options, preOpts renderer.PrebakeOptions) (*renderer.PrebakedAnimation, error) {
 	var seq *animation.Sequence
 	var err error
 	if customPath != "" {
@@ -288,7 +310,7 @@ func loadPreviewAnimation(customPath string, st state.State, animOpts animation.
 	if err != nil {
 		return nil, err
 	}
-	return renderer.Prebake(seq)
+	return renderer.PrebakeWithOptions(seq, preOpts)
 }
 
 func playPreviewItem(ctx context.Context, footer *terminal.FooterRegion, item previewItem, duration time.Duration) {

@@ -30,6 +30,7 @@ type FooterRegion struct {
 	drawnLines        int
 	footerLines       []string
 	pending           []byte
+	cleanupSeq        string
 	lastDraw          time.Time
 	minRedrawInterval time.Duration
 }
@@ -86,6 +87,14 @@ func (f *FooterRegion) SetWidth(width int) {
 	}
 	f.mu.Lock()
 	f.width = width
+	f.mu.Unlock()
+}
+
+// SetCleanupSequence registers an optional terminal escape sequence (e.g. Kitty
+// temporary image deletion) to emit if Restore() runs due to an interruption.
+func (f *FooterRegion) SetCleanupSequence(seq string) {
+	f.mu.Lock()
+	f.cleanupSeq = seq
 	f.mu.Unlock()
 }
 
@@ -204,6 +213,9 @@ func (f *FooterRegion) Restore() {
 		return
 	}
 	if f.active {
+		if f.cleanupSeq != "" && !f.renderDisabled {
+			_, _ = io.WriteString(f.out, f.cleanupSeq)
+		}
 		if f.drawnLines > 0 && !f.renderDisabled {
 			_, _ = io.WriteString(f.out, "\r\n")
 		}
