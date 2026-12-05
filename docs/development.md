@@ -100,6 +100,19 @@ VS Code のコマンドパレットから `Preferences: Open Remote Settings (WS
 
 ## 5. Antigravity と pi（ローカル LLM）の併用
 
+### `pi` のインストール
+
+`pi`（`@earendil-works/pi-coding-agent`、Node.js 22.19 以上が必要）を WSL2 側へグローバルインストールします。
+
+```bash
+npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+pi --version
+```
+
+初回起動時は `pi` を実行し、プロバイダ認証（`/login`）または `~/.pi/agent/models.json`（ローカル LLM / OpenAI 互換エンドポイント設定）を行います。
+
+### 併用時の運用ルール
+
 Antigravity と `pi`（ローカル LLM）の両方で同じ WSL2 リポジトリを安全に扱うため、以下の運用を推奨します。
 
 1. **同一の WSL2 パスを起点にする**
@@ -109,8 +122,8 @@ Antigravity と `pi`（ローカル LLM）の両方で同じ WSL2 リポジト�
    - リポジトリ直下の `AGENTS.md` は Antigravity と `pi` の両方で自動的に読み込まれます。新しいルールや合意事項が生まれたら `AGENTS.md` に反映してください。
 3. **同時編集の競合を避ける**
    - Antigravity と `pi` で同時に同一ファイルを書き換えないようにし、変更の区切りごとに `git status` / `git diff` と `make check` で状態を確認します。
-4. **自動コミット・Push を行わない**
-   - AI ツールによる変更は必ず人が差分レビューしたうえで、手動（または明示的な許可のもと）でコミット・Push します。
+4. **タスク完了時の検証・コミット・Push は AI に委任する**
+   - `AGENTS.md` に従い、AI ツールはタスク完了時に `make check` 等の検証を通過させたうえで、小さくレビュー可能な単位で `git commit` および `git push` まで実行します。
 
 ---
 
