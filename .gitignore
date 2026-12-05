@@ -1,6 +1,7 @@
 # Go build artifacts
 /anim-runner
 bin/
+dist/
 *.exe
 *.exe~
 *.dll
