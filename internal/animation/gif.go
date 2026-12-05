@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	// DefaultTargetRows is the default animation height in terminal rows (2 pixels per row).
+	// DefaultTargetRows is the default animation height in terminal rows.
 	DefaultTargetRows = 6
 	// DefaultMaxCols is the default maximum animation width in terminal columns.
 	DefaultMaxCols = 24
@@ -28,14 +28,19 @@ const (
 type Options struct {
 	TargetRows    int
 	MaxCols       int
+	CellPixelW    int
+	CellPixelH    int
+	MaxPixelH     int
 	MinFrameDelay time.Duration
 }
 
-// DefaultOptions returns standard animation decode options.
+// DefaultOptions returns standard animation decode options (half-block: 1x2 pixels per cell).
 func DefaultOptions() Options {
 	return Options{
 		TargetRows:    DefaultTargetRows,
 		MaxCols:       DefaultMaxCols,
+		CellPixelW:    1,
+		CellPixelH:    2,
 		MinFrameDelay: DefaultMinFrameDelay,
 	}
 }
@@ -46,6 +51,12 @@ func (o Options) normalized() Options {
 	}
 	if o.MaxCols <= 0 {
 		o.MaxCols = DefaultMaxCols
+	}
+	if o.CellPixelW <= 0 {
+		o.CellPixelW = 1
+	}
+	if o.CellPixelH <= 0 {
+		o.CellPixelH = 2
 	}
 	if o.MinFrameDelay <= 0 {
 		o.MinFrameDelay = DefaultMinFrameDelay
@@ -59,11 +70,14 @@ type Frame struct {
 	Delay time.Duration
 }
 
-// Sequence holds all decoded frames of an animation.
+// Sequence holds all decoded frames of an animation along with both pixel and
+// character-cell dimensions.
 type Sequence struct {
 	Frames []Frame
 	Width  int
 	Height int
+	Cols   int
+	Rows   int
 }
 
 // DecodeFile reads and decodes a GIF file from disk.
@@ -84,7 +98,7 @@ func DecodeBytes(data []byte, opts Options) (*Sequence, error) {
 }
 
 // DecodeGIF decodes a GIF stream, composites disposal frames into full RGBA
-// frames, and resizes them to fit half-block terminal dimensions.
+// frames, and resizes them to fit the target terminal cell and pixel dimensions.
 func DecodeGIF(r io.Reader, opts Options) (*Sequence, error) {
 	opts = opts.normalized()
 
@@ -101,7 +115,9 @@ func DecodeGIF(r io.Reader, opts Options) (*Sequence, error) {
 		return nil, fmt.Errorf("decode gif: invalid canvas size %dx%d", canvasW, canvasH)
 	}
 
-	targetW, targetH := computeTargetSize(canvasW, canvasH, opts.TargetRows, opts.MaxCols)
+	cols, rows, targetW, targetH := computeTargetDimensions(canvasW, canvasH, opts)
+	// Use NearestNeighbor when upscaling or minor downscaling so pixel art stays razor sharp;
+	// use BiLinear only when significantly downscaling larger images.
 	useBilinear := canvasW > targetW*2 || canvasH > targetH*2
 
 	canvas := image.NewRGBA(image.Rect(0, 0, canvasW, canvasH))
@@ -141,6 +157,8 @@ func DecodeGIF(r io.Reader, opts Options) (*Sequence, error) {
 		Frames: frames,
 		Width:  targetW,
 		Height: targetH,
+		Cols:   cols,
+		Rows:   rows,
 	}, nil
 }
 
@@ -153,24 +171,47 @@ func canvasDimensions(g *gif.GIF) (int, int) {
 	return b.Dx(), b.Dy()
 }
 
-func computeTargetSize(srcW, srcH, targetRows, maxCols int) (int, int) {
-	targetH := targetRows * 2
-	targetW := int(math.Round(float64(srcW) * float64(targetH) / float64(srcH)))
-	if targetW < 1 {
-		targetW = 1
+func computeTargetDimensions(srcW, srcH int, opts Options) (cols, rows, pixelW, pixelH int) {
+	rows = opts.TargetRows
+	aspectCell := float64(opts.CellPixelH) / float64(opts.CellPixelW)
+	cols = int(math.Round(float64(srcW) * (float64(rows) * aspectCell) / float64(srcH)))
+	if cols < 1 {
+		cols = 1
 	}
-	if targetW > maxCols {
-		targetW = maxCols
-		scaledH := int(math.Round(float64(srcH) * float64(targetW) / float64(srcW)))
-		if scaledH < 2 {
-			scaledH = 2
+	if cols > opts.MaxCols {
+		cols = opts.MaxCols
+		rows = int(math.Round(float64(srcH) * float64(cols) / (float64(srcW) * aspectCell)))
+		if rows < 1 {
+			rows = 1
 		}
-		if scaledH%2 != 0 {
-			scaledH++
-		}
-		targetH = scaledH
 	}
-	return targetW, targetH
+
+	// Half-block mode (1x2 pixels per cell): keep exact legacy behavior.
+	if opts.CellPixelW == 1 && opts.CellPixelH == 2 {
+		pixelH = rows * 2
+		pixelW = cols
+		return cols, rows, pixelW, pixelH
+	}
+
+	pixelH = rows * opts.CellPixelH
+	if opts.MaxPixelH > 0 && pixelH > opts.MaxPixelH {
+		pixelH = opts.MaxPixelH
+	}
+	if pixelH < 2 {
+		pixelH = 2
+	}
+	pixelW = int(math.Round(float64(srcW) * float64(pixelH) / float64(srcH)))
+	if pixelW < 1 {
+		pixelW = 1
+	}
+	if maxW := cols * opts.CellPixelW; maxW > 0 && pixelW > maxW {
+		pixelW = maxW
+		pixelH = int(math.Round(float64(srcH) * float64(pixelW) / float64(srcW)))
+		if pixelH < 2 {
+			pixelH = 2
+		}
+	}
+	return cols, rows, pixelW, pixelH
 }
 
 func scaleImage(src *image.RGBA, width, height int, bilinear bool) *image.RGBA {
