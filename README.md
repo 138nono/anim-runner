@@ -3,7 +3,7 @@
 `anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI アプリケーションです。  
 子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化することを目指します。
 
-> **現在のステータス**: Phase 4 完了（単発実行・透過シェルフック `init bash/zsh`・`config.toml`・`long_running` ステート・`preview` コマンド・PTY/Passthrough 分離・デフォルト GIF 描画・GoReleaser リリース基盤）
+> **現在のステータス**: Phase 5 完了（単発実行・透過シェルフック `init bash/zsh`・`config.toml`・`long_running` ステート・`preview`・マルチレンダラー `halfblock`/`sixel`/`kitty`・GoReleaser リリース基盤）
 
 ## インストール
 
@@ -50,6 +50,9 @@ make build
 # カスタム GIF や高さ・長時間実行切り替え時間を指定
 ./bin/anim-runner --height 8 --long-running-after 3s --running-gif ./my.gif -- make test
 
+# Sixel（Windows Terminal v1.22+ 等）や Kitty プロトコルでの高精細描画を指定
+./bin/anim-runner --renderer sixel -- go test -v ./...
+
 # アニメーションを無効化して素通し実行
 ./bin/anim-runner --no-anim -- ls -la
 ```
@@ -61,7 +64,8 @@ make build
 # 全 4 ステート（running / long_running / success / failure）を順にプレビュー
 ./bin/anim-runner preview
 
-# 特定ステート・カスタム GIF・config.toml 設定をプレビュー
+# 特定ステート・レンダラー・カスタム GIF・config.toml 設定をプレビュー
+./bin/anim-runner preview --renderer sixel
 ./bin/anim-runner preview --state long_running --duration 3s
 ./bin/anim-runner preview --gif ./my.gif --height 8
 ./bin/anim-runner preview --config ~/.config/anim-runner/config.toml
@@ -144,7 +148,7 @@ anim-runner/
 ├── internal/
 │   ├── animation/                  # GIF デコード・Disposal 合成・リサイズ
 │   ├── config/                     # XDG 準拠 config.toml ロード・コマンド/サブコマンドマッチング
-│   ├── renderer/                   # ハーフブロック（▀/▄）+ 24bit TrueColor プリベイク・レイアウト
+│   ├── renderer/                   # マルチレンダラー（halfblock / sixel / kitty）プリベイク・レイアウト
 │   ├── runner/                     # Managed Mode（PTY）と Passthrough Mode の実行・シグナル制御
 │   ├── shell/                      # bash / zsh 透過シェルフック生成
 │   ├── state/                      # 実行ステート（running / long_running / success / failure）と表示時間管理
