@@ -232,7 +232,7 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 		for {
 			n, rerr := ptmx.Read(buf)
 			if n > 0 {
-				if logMatcher != nil && !childExited.Load() && logMatcher.Feed(buf[:n]) {
+				if logMatcher != nil && logMatcher.Feed(buf[:n]) {
 					select {
 					case triggerCh <- struct{}{}:
 					default:
@@ -243,7 +243,7 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 			// On Linux, closing the PTY slave raises syscall.EIO on master reads;
 			// flush any trailing unterminated log line before ending the stream.
 			if rerr != nil {
-				if logMatcher != nil && !childExited.Load() && logMatcher.Flush() {
+				if logMatcher != nil && logMatcher.Flush() {
 					select {
 					case triggerCh <- struct{}{}:
 					default:
