@@ -70,6 +70,19 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 		warnOut = os.Stderr
 	}
 
+	var logMatcher *state.LogMatcher
+	var activeRules []state.TriggerRule
+	if len(opts.LogRules) > 0 {
+		lm, lmErr := state.NewLogMatcher(opts.LogRules)
+		if lmErr != nil {
+			_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: invalid log_rules: %v (disabling log triggers)\n", lmErr)
+			opts.LogRules = nil
+		} else {
+			logMatcher = lm
+			activeRules = opts.LogRules
+		}
+	}
+
 	concreteRenderer := renderer.ResolveMode(opts.RendererMode, opts.LookupEnv)
 	anims, err := loadAnimations(opts, concreteRenderer, stdoutFD, hasTTY, termH, warnOut)
 	if err != nil && concreteRenderer != renderer.ModeHalfBlock {
@@ -91,18 +104,6 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 	out := opts.IO.Stdout
 	if out == nil {
 		out = os.Stdout
-	}
-
-	var logMatcher *state.LogMatcher
-	var activeRules []state.TriggerRule
-	if len(opts.LogRules) > 0 {
-		lm, lmErr := state.NewLogMatcher(opts.LogRules)
-		if lmErr != nil {
-			_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: invalid log_rules: %v (disabling log triggers)\n", lmErr)
-		} else {
-			logMatcher = lm
-			activeRules = opts.LogRules
-		}
 	}
 
 	return RunManagedResult(ctx, opts.Command, opts.Args, ManagedConfig{
