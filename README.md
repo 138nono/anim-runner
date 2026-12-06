@@ -3,7 +3,7 @@
 `anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI アプリケーションです。  
 子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化することを目指します。
 
-> **現在のステータス**: Phase 5 完了（単発実行・透過シェルフック `init bash/zsh`・`config.toml`・`long_running` ステート・`preview`・マルチレンダラー `halfblock`/`sixel`/`kitty`・GoReleaser リリース基盤）
+> **現在のステータス**: Phase 6 完了（単発実行・透過シェルフック `init bash/zsh`・`config.toml`・`long_running`・ログキーワード検知 `log_rules`・`preview`・マルチレンダラー `halfblock`/`sixel`/`kitty`・GoReleaser リリース基盤）
 
 ## インストール
 
@@ -89,8 +89,9 @@ eval "$(./bin/anim-runner init bash --bin "$PWD/bin/anim-runner")"
 go test -v ./...
 ```
 
-### 4. 設定ファイル（`config.toml`）
-XDG Base Directory 準拠で `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_HOME` があれば優先）を読み込みます。未配置でもデフォルト設定とバイナリ同梱 GIF でそのまま動作します。設定の雛形は [`docs/config.example.toml`](docs/config.example.toml) を参照してください。
+### 4. 設定ファイル（`config.toml`）とログキーワード検知
+XDG Base Directory 準拠で `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_HOME` があれば優先）を読み込みます。未配置でもデフォルト設定とバイナリ同梱 GIF でそのまま動作します。  
+`[[log_rules]]`（またはコマンド別の `[[commands.log_rules]]`）を定義すると、実行中のログ出力（ANSI カラー除去後）から部分文字列や正規表現に一致した瞬間にアニメーション・ラベルを動的に切り替えられます。設定の雛形は [`docs/config.example.toml`](docs/config.example.toml) を参照してください。
 
 ## ビルド方法
 
@@ -151,7 +152,7 @@ anim-runner/
 │   ├── renderer/                   # マルチレンダラー（halfblock / sixel / kitty）プリベイク・レイアウト
 │   ├── runner/                     # Managed Mode（PTY）と Passthrough Mode の実行・シグナル制御
 │   ├── shell/                      # bash / zsh 透過シェルフック生成
-│   ├── state/                      # 実行ステート（running / long_running / success / failure）と表示時間管理
+│   ├── state/                      # 実行ステート・表示時間管理・ログキーワード検知（LogMatcher）
 │   └── terminal/                   # TTY 判定・下部固定描画領域（FooterRegion）・端末復旧ガード
 ├── docs/
 │   ├── architecture/
