@@ -314,6 +314,7 @@ func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.
 		LongRunningGIFPath: longRunningGIF,
 		SuccessGIFPath:     successGIF,
 		FailureGIFPath:     failureGIF,
+		LogRules:           resolved.LogRules,
 		Timing:             timing,
 		UseCustomTiming:    true,
 		IO: runner.PassthroughIO{

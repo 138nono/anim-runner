@@ -25,6 +25,7 @@ type Options struct {
 	LongRunningGIFPath string
 	SuccessGIFPath     string
 	FailureGIFPath     string
+	LogRules           []state.TriggerRule
 	Timing             state.Timing
 	UseCustomTiming    bool
 	IO                 PassthroughIO
@@ -69,6 +70,19 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 		warnOut = os.Stderr
 	}
 
+	var logMatcher *state.LogMatcher
+	var activeRules []state.TriggerRule
+	if len(opts.LogRules) > 0 {
+		lm, lmErr := state.NewLogMatcher(opts.LogRules)
+		if lmErr != nil {
+			_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: invalid log_rules: %v (disabling log triggers)\n", lmErr)
+			opts.LogRules = nil
+		} else {
+			logMatcher = lm
+			activeRules = opts.LogRules
+		}
+	}
+
 	concreteRenderer := renderer.ResolveMode(opts.RendererMode, opts.LookupEnv)
 	anims, err := loadAnimations(opts, concreteRenderer, stdoutFD, hasTTY, termH, warnOut)
 	if err != nil && concreteRenderer != renderer.ModeHalfBlock {
@@ -93,13 +107,16 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 	}
 
 	return RunManagedResult(ctx, opts.Command, opts.Args, ManagedConfig{
-		Out:      out,
-		TTYFD:    stdoutFD,
-		HasTTYFD: hasTTY,
-		Width:    termW,
-		Height:   termH,
-		Timing:   timing,
-		Anims:    anims,
+		Out:        out,
+		WarnOut:    warnOut,
+		TTYFD:      stdoutFD,
+		HasTTYFD:   hasTTY,
+		Width:      termW,
+		Height:     termH,
+		Timing:     timing,
+		Anims:      anims,
+		LogRules:   activeRules,
+		LogMatcher: logMatcher,
 	}, opts.IO)
 }
 
@@ -160,12 +177,47 @@ func loadAnimations(opts Options, mode renderer.Mode, ttyFD uintptr, hasTTY bool
 		return Animations{}, err
 	}
 
+	var triggers []*renderer.PrebakedAnimation
+	if len(opts.LogRules) > 0 {
+		triggers = make([]*renderer.PrebakedAnimation, len(opts.LogRules))
+		gifCache := make(map[string]*renderer.PrebakedAnimation)
+		for i, rule := range opts.LogRules {
+			if rule.GIFPath == "" {
+				triggers[i] = longRunning
+				continue
+			}
+			if cached, ok := gifCache[rule.GIFPath]; ok {
+				triggers[i] = cached
+				continue
+			}
+			loaded := loadTriggerAnimation(rule, animOpts, preOpts, longRunning, warnOut)
+			gifCache[rule.GIFPath] = loaded
+			triggers[i] = loaded
+		}
+	}
+
 	return Animations{
 		Running:     running,
 		LongRunning: longRunning,
 		Success:     success,
 		Failure:     failure,
+		Triggers:    triggers,
 	}, nil
+}
+
+func loadTriggerAnimation(rule state.TriggerRule, animOpts animation.Options, preOpts renderer.PrebakeOptions, fallback *renderer.PrebakedAnimation, warnOut io.Writer) *renderer.PrebakedAnimation {
+	seq, err := animation.DecodeFile(rule.GIFPath, animOpts)
+	if err == nil {
+		if pre, perr := renderer.PrebakeWithOptions(seq, preOpts); perr == nil {
+			return pre
+		} else {
+			err = perr
+		}
+	}
+	if warnOut != nil {
+		_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: failed to load log rule %q gif %q: %v (using default)\n", rule.EffectiveLabel(), rule.GIFPath, err)
+	}
+	return fallback
 }
 
 func loadStateAnimation(customPath string, st state.State, animOpts animation.Options, preOpts renderer.PrebakeOptions, warnOut io.Writer) (*renderer.PrebakedAnimation, error) {
