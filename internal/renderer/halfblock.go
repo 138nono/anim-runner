@@ -18,15 +18,25 @@ const (
 	alphaThreshold = 128
 )
 
-// PrebakedFrame holds pre-rendered ANSI half-block lines for a single frame.
+// PrebakeOptions configures target graphics backend during pre-compilation.
+type PrebakeOptions struct {
+	Mode Mode
+}
+
+// PrebakedFrame holds pre-rendered terminal data for a single animation frame.
 type PrebakedFrame struct {
-	Lines []string
-	Width int
-	Delay time.Duration
+	Mode        Mode
+	Lines       []string
+	Escape      string
+	FinalEscape string
+	Rows        int
+	Width       int
+	Delay       time.Duration
 }
 
 // PrebakedAnimation stores all pre-compiled frames ready for low-overhead rendering.
 type PrebakedAnimation struct {
+	Mode         Mode
 	Frames       []PrebakedFrame
 	Rows         int
 	GraphicWidth int
@@ -34,29 +44,94 @@ type PrebakedAnimation struct {
 
 // Prebake converts an RGBA animation sequence into ANSI 24-bit TrueColor half-block frames.
 func Prebake(seq *animation.Sequence) (*PrebakedAnimation, error) {
+	return PrebakeWithOptions(seq, PrebakeOptions{Mode: ModeHalfBlock})
+}
+
+// PrebakeWithOptions pre-compiles an RGBA animation sequence for the specified
+// concrete graphics backend (halfblock, sixel, or kitty).
+func PrebakeWithOptions(seq *animation.Sequence, opts PrebakeOptions) (*PrebakedAnimation, error) {
 	if seq == nil || len(seq.Frames) == 0 {
 		return nil, errors.New("prebake: empty animation sequence")
 	}
 
-	rows := (seq.Height + 1) / 2
+	mode := opts.Mode
+	if mode == "" || mode == ModeAuto {
+		mode = ModeHalfBlock
+	}
+
+	cols := seq.Cols
+	if cols <= 0 {
+		cols = seq.Width
+	}
+	rows := seq.Rows
+	if rows <= 0 {
+		rows = (seq.Height + 1) / 2
+	}
+	if rows < 1 {
+		rows = 1
+	}
+
 	frames := make([]PrebakedFrame, 0, len(seq.Frames))
-	for _, f := range seq.Frames {
+	for i, f := range seq.Frames {
 		if f.Image == nil {
 			return nil, errors.New("prebake: nil frame image")
 		}
-		lines := renderRGBA(f.Image)
-		frames = append(frames, PrebakedFrame{
-			Lines: lines,
-			Width: seq.Width,
-			Delay: f.Delay,
-		})
+
+		isLast := i == len(seq.Frames)-1
+		switch mode {
+		case ModeSixel:
+			frames = append(frames, PrebakedFrame{
+				Mode:   ModeSixel,
+				Escape: encodeSixel(f.Image),
+				Rows:   rows,
+				Width:  cols,
+				Delay:  f.Delay,
+			})
+
+		case ModeKitty:
+			var liveEsc, finalEsc string
+			if isLast {
+				liveEsc, finalEsc = encodeKittyPair(f.Image, cols, rows)
+			} else {
+				liveEsc = encodeKitty(f.Image, cols, rows, true)
+			}
+			frames = append(frames, PrebakedFrame{
+				Mode:        ModeKitty,
+				Escape:      liveEsc,
+				FinalEscape: finalEsc,
+				Rows:        rows,
+				Width:       cols,
+				Delay:       f.Delay,
+			})
+
+		default:
+			lines := renderRGBA(f.Image)
+			frames = append(frames, PrebakedFrame{
+				Mode:  ModeHalfBlock,
+				Lines: lines,
+				Rows:  len(lines),
+				Width: cols,
+				Delay: f.Delay,
+			})
+			rows = len(lines)
+		}
 	}
 
 	return &PrebakedAnimation{
+		Mode:         mode,
 		Frames:       frames,
 		Rows:         rows,
-		GraphicWidth: seq.Width,
+		GraphicWidth: cols,
 	}, nil
+}
+
+// CleanupSequence returns any terminal escape sequence needed to clear temporary
+// live graphics placements on interrupt (non-empty for Kitty).
+func (p *PrebakedAnimation) CleanupSequence() string {
+	if p != nil && p.Mode == ModeKitty {
+		return KittyCleanupSeq
+	}
+	return ""
 }
 
 // FrameAt returns the frame at index (wrapping around safely).

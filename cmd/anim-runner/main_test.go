@@ -10,6 +10,7 @@ import (
 
 	"github.com/138nono/anim-runner/assets"
 	"github.com/138nono/anim-runner/internal/config"
+	"github.com/138nono/anim-runner/internal/renderer"
 	"github.com/138nono/anim-runner/internal/state"
 )
 
@@ -191,6 +192,17 @@ func TestMergeOptions_HookModeAndPrecedence(t *testing.T) {
 	if opts4.Timing.LongRunningAfter != 0 {
 		t.Errorf("explicit --long-running-after 0 got %v, want 0", opts4.Timing.LongRunningAfter)
 	}
+
+	// Explicit --renderer CLI flag overrides config renderer.
+	opts5 := mergeOptions(cliConfig{
+		command:      "go",
+		cmdArgs:      []string{"test"},
+		rendererMode: renderer.ModeSixel,
+		rendererSet:  true,
+	}, config.Resolved{Renderer: renderer.ModeHalfBlock}, &bytes.Buffer{}, &bytes.Buffer{})
+	if opts5.RendererMode != renderer.ModeSixel {
+		t.Errorf("RendererMode = %q, want sixel", opts5.RendererMode)
+	}
 }
 
 func TestPreviewSubcommand(t *testing.T) {
@@ -247,12 +259,30 @@ func TestPreviewSubcommand(t *testing.T) {
 		t.Errorf("preview --config height=10 rendered too few lines (%d)", got)
 	}
 
+	// Preview with explicit --renderer sixel and --renderer kitty.
+	var sixelOut, sixelErr bytes.Buffer
+	if c := runMain([]string{"preview", "--renderer", "sixel", "--state", "running", "--duration", "20ms"}, &sixelOut, &sixelErr); c != 0 {
+		t.Fatalf("preview --renderer sixel exit code = %d, stderr = %q", c, sixelErr.String())
+	}
+	if !strings.Contains(sixelOut.String(), "\x1bP0;1;q") {
+		t.Errorf("preview --renderer sixel did not emit Sixel DCS")
+	}
+
+	var kittyOut, kittyErr bytes.Buffer
+	if c := runMain([]string{"preview", "--renderer", "kitty", "--state", "success", "--duration", "20ms"}, &kittyOut, &kittyErr); c != 0 {
+		t.Fatalf("preview --renderer kitty exit code = %d, stderr = %q", c, kittyErr.String())
+	}
+	if !strings.Contains(kittyOut.String(), "\x1b_Ga=T") || !strings.Contains(kittyOut.String(), renderer.KittyCleanupSeq) {
+		t.Errorf("preview --renderer kitty did not emit Kitty APC + cleanup")
+	}
+
 	// Strict CLI validation cases must all return exit code 2.
 	invalidCases := []struct {
 		name string
 		args []string
 	}{
 		{name: "invalid state", args: []string{"preview", "--state", "invalid"}},
+		{name: "invalid renderer", args: []string{"preview", "--renderer", "bogus"}},
 		{name: "extra positional arg", args: []string{"preview", "long_running"}},
 		{name: "gif and config together", args: []string{"preview", "--gif", customGIF, "--config", cfgPath}},
 		{name: "missing gif path", args: []string{"preview", "--gif", filepath.Join(tmp, "missing.gif")}},

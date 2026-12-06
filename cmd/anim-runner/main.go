@@ -13,6 +13,7 @@ import (
 
 	"github.com/138nono/anim-runner/internal/animation"
 	"github.com/138nono/anim-runner/internal/config"
+	"github.com/138nono/anim-runner/internal/renderer"
 	"github.com/138nono/anim-runner/internal/runner"
 	"github.com/138nono/anim-runner/internal/shell"
 )
@@ -36,6 +37,8 @@ func formatVersion() string {
 
 type cliConfig struct {
 	configPath          string
+	rendererMode        renderer.Mode
+	rendererSet         bool
 	runningGIF          string
 	longRunningGIF      string
 	longRunningAfter    time.Duration
@@ -54,9 +57,11 @@ type cliConfig struct {
 func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
 	var cfg cliConfig
 
+	var rendererRaw string
 	fs := flag.NewFlagSet("anim-runner", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&cfg.configPath, "config", "", "path to config.toml (default: $XDG_CONFIG_HOME/anim-runner/config.toml)")
+	fs.StringVar(&rendererRaw, "renderer", "", "graphics renderer backend (auto, halfblock, sixel, kitty)")
 	fs.StringVar(&cfg.runningGIF, "running-gif", "", "path to custom GIF for running state")
 	fs.StringVar(&cfg.longRunningGIF, "long-running-gif", "", "path to custom GIF for long_running state")
 	fs.DurationVar(&cfg.longRunningAfter, "long-running-after", 0, "switch to long_running state after duration (e.g. 5s, 0 to disable)")
@@ -70,7 +75,7 @@ func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
 		_, _ = fmt.Fprintln(stderr, "Usage:")
 		_, _ = fmt.Fprintln(stderr, "  anim-runner [flags] -- <command> [args...]")
 		_, _ = fmt.Fprintln(stderr, "  anim-runner init <bash|zsh> [--config <path>] [--bin <path>]")
-		_, _ = fmt.Fprintln(stderr, "  anim-runner preview [--state <all|running|long_running|success|failure>] [--gif <path> | --config <path>] [--height <rows>] [--duration <dur>]")
+		_, _ = fmt.Fprintln(stderr, "  anim-runner preview [--state <all|running|long_running|success|failure>] [--renderer <auto|halfblock|sixel|kitty>] [--gif <path> | --config <path>] [--height <rows>] [--duration <dur>]")
 		fs.PrintDefaults()
 	}
 
@@ -80,12 +85,22 @@ func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
 
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "renderer":
+			cfg.rendererSet = true
 		case "height":
 			cfg.heightSet = true
 		case "long-running-after":
 			cfg.longRunningAfterSet = true
 		}
 	})
+
+	if cfg.rendererSet {
+		mode, rerr := renderer.ParseMode(rendererRaw)
+		if rerr != nil {
+			return cliConfig{}, rerr
+		}
+		cfg.rendererMode = mode
+	}
 
 	if cfg.showVersion {
 		return cfg, nil
@@ -254,6 +269,14 @@ func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.
 		forcePassthrough = true
 	}
 
+	rendererMode := resolved.Renderer
+	if rendererMode == "" {
+		rendererMode = renderer.ModeAuto
+	}
+	if cliCfg.rendererSet {
+		rendererMode = cliCfg.rendererMode
+	}
+
 	height := resolved.Height
 	if cliCfg.heightSet {
 		height = cliCfg.heightRows
@@ -285,6 +308,7 @@ func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.
 		Command:            cliCfg.command,
 		Args:               cliCfg.cmdArgs,
 		ForcePassthrough:   forcePassthrough,
+		RendererMode:       rendererMode,
 		HeightRows:         height,
 		RunningGIFPath:     runningGIF,
 		LongRunningGIFPath: longRunningGIF,

@@ -7,7 +7,10 @@
 passthrough_commands = ["vim", "nvim", "less", "ssh"]
 
 [default]
-# アニメーションの表示高さ（ターミナル行数。1行=縦2ピクセル）
+# 描画バックエンド: "auto"（自動判定） | "halfblock" | "sixel" | "kitty"
+# Windows Terminal (v1.22+) + WSL2 で高精細な Sixel 描画を使う場合は "sixel" を指定できます
+renderer = "auto"
+# アニメーションの表示高さ（ターミナル行数）
 height = 6
 # 一瞬で終わるコマンドでもチラつきを防ぐ最低表示時間（ms）
 min_running_ms = 250

@@ -30,6 +30,7 @@ type FooterRegion struct {
 	drawnLines        int
 	footerLines       []string
 	pending           []byte
+	cleanupSeq        string
 	lastDraw          time.Time
 	minRedrawInterval time.Duration
 }
@@ -71,12 +72,17 @@ func (f *FooterRegion) Resume() {
 	if !f.active || f.restored || f.renderDisabled {
 		return
 	}
-	if _, err := io.WriteString(f.out, HideCursor); err != nil {
+	var buf bytes.Buffer
+	buf.WriteString(HideCursor)
+	f.drawnLines = 0
+	linesDrawn := f.appendDrawLocked(&buf)
+	if _, err := f.out.Write(buf.Bytes()); err != nil {
 		f.renderDisabled = true
+		f.drawnLines = 0
 		return
 	}
-	f.drawnLines = 0
-	f.drawActiveLocked()
+	f.drawnLines = linesDrawn
+	f.lastDraw = time.Now()
 }
 
 // SetWidth updates the terminal column width used to avoid unintended wrapping.
@@ -86,6 +92,15 @@ func (f *FooterRegion) SetWidth(width int) {
 	}
 	f.mu.Lock()
 	f.width = width
+	f.mu.Unlock()
+}
+
+// SetCleanupSequence registers an optional terminal escape sequence (e.g. Kitty
+// temporary image deletion) to emit when clearing temporary live graphics on
+// output bursts, Finish(), or Restore().
+func (f *FooterRegion) SetCleanupSequence(seq string) {
+	f.mu.Lock()
+	f.cleanupSeq = seq
 	f.mu.Unlock()
 }
 
@@ -114,7 +129,9 @@ func (f *FooterRegion) WriteOutput(chunk []byte) error {
 
 	lastNL := bytes.LastIndexByte(chunk, '\n')
 	if lastNL >= 0 {
-		f.clearActiveLocked()
+		// Emit cleanupSeq alongside ClearToEOS so live graphics placements
+		// (e.g. Kitty i=19991) do not linger over child logs during bursts.
+		f.clearActiveLocked(true)
 
 		if len(f.pending) > 0 {
 			if _, err := f.out.Write(f.pending); err != nil {
@@ -138,7 +155,7 @@ func (f *FooterRegion) WriteOutput(chunk []byte) error {
 		return nil
 	}
 
-	f.clearActiveLocked()
+	f.clearActiveLocked(true)
 	if err := f.appendPendingLocked(chunk); err != nil {
 		return err
 	}
@@ -146,7 +163,8 @@ func (f *FooterRegion) WriteOutput(chunk []byte) error {
 	return nil
 }
 
-// RenderFooter updates the bottom-anchored animation lines.
+// RenderFooter updates the bottom-anchored animation lines in a single atomic
+// Write call to minimize flicker on large Sixel / TrueColor frames.
 func (f *FooterRegion) RenderFooter(lines []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -155,12 +173,27 @@ func (f *FooterRegion) RenderFooter(lines []string) {
 	if f.renderDisabled || !f.active {
 		return
 	}
-	f.clearActiveLocked()
-	f.drawActiveLocked()
+
+	var buf bytes.Buffer
+	// Do not emit cleanupSeq here so Kitty live placements replace in-place cleanly.
+	f.appendClearLocked(&buf, false)
+	linesDrawn := f.appendDrawLocked(&buf)
+	if buf.Len() == 0 {
+		f.drawnLines = 0
+		return
+	}
+	if _, err := f.out.Write(buf.Bytes()); err != nil {
+		f.renderDisabled = true
+		f.drawnLines = 0
+		return
+	}
+	f.drawnLines = linesDrawn
+	f.lastDraw = time.Now()
 }
 
-// Finish flushes any remaining partial child output, renders the final static
-// frame so it remains visible in scrollback history, and restores cursor state.
+// Finish flushes any remaining partial child output, clears temporary graphics,
+// renders the final static frame so it remains visible in scrollback history,
+// and restores cursor state.
 func (f *FooterRegion) Finish(finalLines []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -170,7 +203,9 @@ func (f *FooterRegion) Finish(finalLines []string) {
 	}
 
 	if !f.renderDisabled {
-		f.clearActiveLocked()
+		// Always emit cleanupSeq before rendering finalLines so temporary live
+		// placements are deleted even when finalLines falls back to text-only.
+		f.clearActiveLocked(true)
 
 		if len(f.pending) > 0 {
 			_, _ = f.out.Write(f.pending)
@@ -181,14 +216,18 @@ func (f *FooterRegion) Finish(finalLines []string) {
 		}
 
 		f.footerLines = append(f.footerLines[:0], finalLines...)
-		f.drawActiveLocked()
 
-		if f.drawnLines > 0 {
-			_, _ = io.WriteString(f.out, "\r\n")
+		var buf bytes.Buffer
+		linesDrawn := f.appendDrawLocked(&buf)
+		if linesDrawn > 0 {
+			buf.WriteString("\r\n")
 		}
+		buf.WriteString(ResetAttrs + ShowCursor)
+		_, _ = f.out.Write(buf.Bytes())
+	} else {
+		_, _ = io.WriteString(f.out, ResetAttrs+ShowCursor)
 	}
 
-	_, _ = io.WriteString(f.out, ResetAttrs+ShowCursor)
 	f.drawnLines = 0
 	f.active = false
 	f.restored = true
@@ -204,10 +243,12 @@ func (f *FooterRegion) Restore() {
 		return
 	}
 	if f.active {
-		if f.drawnLines > 0 && !f.renderDisabled {
-			_, _ = io.WriteString(f.out, "\r\n")
+		var buf bytes.Buffer
+		if !f.renderDisabled {
+			f.appendClearLocked(&buf, true)
 		}
-		_, _ = io.WriteString(f.out, ResetAttrs+ShowCursor)
+		buf.WriteString(ResetAttrs + ShowCursor)
+		_, _ = f.out.Write(buf.Bytes())
 	}
 	f.drawnLines = 0
 	f.active = false
@@ -241,35 +282,57 @@ func (f *FooterRegion) maybeDrawActiveLocked() {
 	f.drawActiveLocked()
 }
 
-func (f *FooterRegion) clearActiveLocked() {
-	if f.drawnLines <= 0 {
+func (f *FooterRegion) clearActiveLocked(includeCleanup bool) {
+	var buf bytes.Buffer
+	f.appendClearLocked(&buf, includeCleanup)
+	if buf.Len() == 0 {
 		return
 	}
-	var buf bytes.Buffer
-	buf.WriteByte('\r')
-	if f.drawnLines > 1 {
-		fmt.Fprintf(&buf, "\x1b[%dA", f.drawnLines-1)
-	}
-	buf.WriteString(ClearToEOS)
 	if _, err := f.out.Write(buf.Bytes()); err != nil {
 		f.renderDisabled = true
 	}
-	f.drawnLines = 0
+}
+
+func (f *FooterRegion) appendClearLocked(buf *bytes.Buffer, includeCleanup bool) {
+	if f.drawnLines > 0 {
+		buf.WriteByte('\r')
+		if f.drawnLines > 1 {
+			fmt.Fprintf(buf, "\x1b[%dA", f.drawnLines-1)
+		}
+		buf.WriteString(ClearToEOS)
+		f.drawnLines = 0
+	}
+	if includeCleanup && f.cleanupSeq != "" {
+		buf.WriteString(f.cleanupSeq)
+	}
 }
 
 func (f *FooterRegion) drawActiveLocked() {
 	if f.renderDisabled {
 		return
 	}
+	var buf bytes.Buffer
+	linesDrawn := f.appendDrawLocked(&buf)
+	if linesDrawn == 0 {
+		return
+	}
+	if _, err := f.out.Write(buf.Bytes()); err != nil {
+		f.renderDisabled = true
+		f.drawnLines = 0
+		return
+	}
+	f.drawnLines = linesDrawn
+	f.lastDraw = time.Now()
+}
+
+func (f *FooterRegion) appendDrawLocked(buf *bytes.Buffer) int {
 	hasPending := len(f.pending) > 0
 	hasFooter := len(f.footerLines) > 0
 	if !hasPending && !hasFooter {
-		return
+		return 0
 	}
 
-	var buf bytes.Buffer
 	linesDrawn := 0
-
 	if hasPending {
 		buf.WriteString(truncateANSIWidth(string(f.pending), f.width))
 		buf.WriteString(ResetAttrs)
@@ -292,13 +355,7 @@ func (f *FooterRegion) drawActiveLocked() {
 		}
 	}
 
-	if _, err := f.out.Write(buf.Bytes()); err != nil {
-		f.renderDisabled = true
-		f.drawnLines = 0
-		return
-	}
-	f.drawnLines = linesDrawn
-	f.lastDraw = time.Now()
+	return linesDrawn
 }
 
 // truncateANSIWidth trims a pending partial line so its visible display width

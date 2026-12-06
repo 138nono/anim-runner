@@ -20,6 +20,10 @@ const (
 	DefaultWidth = 80
 	// DefaultHeight is used when terminal height cannot be queried.
 	DefaultHeight = 24
+	// DefaultCellPixelWidth is the fallback cell width in pixels for graphics protocols.
+	DefaultCellPixelWidth = 9
+	// DefaultCellPixelHeight is the fallback cell height in pixels for graphics protocols.
+	DefaultCellPixelHeight = 18
 )
 
 // IsTerminal reports whether the given file descriptor is attached to a TTY.

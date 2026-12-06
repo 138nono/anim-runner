@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/138nono/anim-runner/internal/renderer"
 )
 
 func TestDefaultPath_XDGAndFallback(t *testing.T) {
@@ -204,5 +206,38 @@ long_running_after_ms = 0
 	}
 	if goBuild.LongRunningGIF != "/cfg/gifs/default_long.gif" {
 		t.Errorf("go build LongRunningGIF = %q, want default", goBuild.LongRunningGIF)
+	}
+}
+
+func TestParseAndResolve_RendererPrecedenceAndValidation(t *testing.T) {
+	raw := `
+[default]
+renderer = "halfblock"
+
+[[commands]]
+name = "go"
+renderer = "sixel"
+
+[[commands]]
+name = "go"
+subcommands = ["test"]
+renderer = "kitty"
+`
+	cfg, err := Parse([]byte(raw), "")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if got := cfg.Resolve("make", nil).Renderer; got != renderer.ModeHalfBlock {
+		t.Errorf("make renderer = %q, want halfblock", got)
+	}
+	if got := cfg.Resolve("go", []string{"build"}).Renderer; got != renderer.ModeSixel {
+		t.Errorf("go build renderer = %q, want sixel", got)
+	}
+	if got := cfg.Resolve("go", []string{"test"}).Renderer; got != renderer.ModeKitty {
+		t.Errorf("go test renderer = %q, want kitty", got)
+	}
+
+	if _, err := Parse([]byte("[default]\nrenderer = \"bogus\"\n"), ""); err == nil {
+		t.Fatal("expected error for invalid default.renderer, got nil")
 	}
 }
