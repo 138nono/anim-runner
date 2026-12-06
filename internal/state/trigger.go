@@ -8,6 +8,9 @@ import (
 	"sync"
 )
 
+// maxLogLineBytes caps an unterminated line buffer to keep memory O(1) on giant
+// single-line outputs. Keywords or escape sequences straddling this 16 KiB
+// boundary may be split as a deliberate trade-off against unbounded buffering.
 const maxLogLineBytes = 16 * 1024
 
 // TriggerRule defines a log keyword/regex rule that dynamically switches the
@@ -41,12 +44,15 @@ type compiledTrigger struct {
 	substring string
 }
 
-func (c *compiledTrigger) match(line string) bool {
+func (c *compiledTrigger) match(line string, lowerLine *string) bool {
 	if c.re != nil {
 		return c.re.MatchString(line)
 	}
 	if c.rule.IgnoreCase {
-		return strings.Contains(strings.ToLower(line), c.lowerSub)
+		if *lowerLine == "" {
+			*lowerLine = strings.ToLower(line)
+		}
+		return strings.Contains(*lowerLine, c.lowerSub)
 	}
 	return strings.Contains(line, c.substring)
 }
@@ -66,7 +72,7 @@ func NewLogMatcher(rules []TriggerRule) (*LogMatcher, error) {
 	compiled := make([]compiledTrigger, 0, len(rules))
 	for i, rule := range rules {
 		if rule.Pattern == "" {
-			return nil, fmt.Errorf("log_rules[%d] (%q): pattern must not be empty", i, rule.Name)
+			return nil, fmt.Errorf("rule[%d] (%q): pattern must not be empty", i, rule.Name)
 		}
 		ct := compiledTrigger{rule: rule}
 		if rule.Regex {
@@ -76,7 +82,7 @@ func NewLogMatcher(rules []TriggerRule) (*LogMatcher, error) {
 			}
 			re, err := regexp.Compile(expr)
 			if err != nil {
-				return nil, fmt.Errorf("log_rules[%d] (%q): invalid regex %q: %w", i, rule.Name, rule.Pattern, err)
+				return nil, fmt.Errorf("rule[%d] (%q): invalid regex %q: %w", i, rule.Name, rule.Pattern, err)
 			}
 			ct.re = re
 		} else if rule.IgnoreCase {
@@ -163,10 +169,11 @@ func (m *LogMatcher) evalLineLocked(raw string) bool {
 		return false
 	}
 
+	var lowerClean string
 	bestIdx := -1
 	bestPriority := 0
 	for i := range m.rules {
-		if !m.rules[i].match(clean) {
+		if !m.rules[i].match(clean, &lowerClean) {
 			continue
 		}
 		p := m.rules[i].rule.Priority
@@ -189,7 +196,8 @@ func (m *LogMatcher) evalLineLocked(raw string) bool {
 	return true
 }
 
-// StripANSI removes ANSI CSI, OSC, DCS/APC, and 2-byte ESC escape sequences from s.
+// StripANSI removes ANSI CSI, OSC, DCS/APC/PM/SOS, nF (e.g. ESC ( B from tput sgr0),
+// and 2-byte ESC escape sequences from s.
 func StripANSI(s string) string {
 	if !strings.ContainsRune(s, '\x1b') {
 		return s
@@ -247,8 +255,20 @@ func StripANSI(s string) string {
 			}
 			i = j
 		default:
-			// 2-byte escape sequence (e.g. ESC 7, ESC 8, ESC c).
-			i += 2
+			if next >= 0x20 && next <= 0x2f {
+				// nF escape sequence: ESC <0x20..0x2F>+ <0x30..0x7E> (e.g. ESC ( B)
+				j := i + 2
+				for j < len(s) && s[j] >= 0x20 && s[j] <= 0x2f {
+					j++
+				}
+				if j < len(s) && s[j] >= 0x30 && s[j] <= 0x7e {
+					j++
+				}
+				i = j
+			} else {
+				// 2-byte escape sequence (e.g. ESC 7, ESC 8, ESC c).
+				i += 2
+			}
 		}
 	}
 	return out.String()

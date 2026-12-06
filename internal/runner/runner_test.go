@@ -285,18 +285,27 @@ func TestRunManaged_PTYSuccessAndFailure(t *testing.T) {
 	})
 
 	t.Run("log keyword rule switches status and animation immediately and resists downgrade", func(t *testing.T) {
+		slowRunning := *anims.Running
+		slowRunning.Frames = []renderer.PrebakedFrame{
+			{
+				Lines: anims.Running.Frames[0].Lines,
+				Width: anims.Running.Frames[0].Width,
+				Delay: 2 * time.Second,
+			},
+		}
+
 		var out bytes.Buffer
-		code := RunManaged(context.Background(), "sh", []string{"-c", "printf '\\033[31m--- FAIL: TestX\\033[0m\\n'; sleep 0.15; echo 'WARN: minor'; sleep 0.15; exit 1"}, ManagedConfig{
+		code := RunManaged(context.Background(), "sh", []string{"-c", "printf '\\033(B\\033[31m--- FAIL: TestX\\033[0m\\n'; sleep 0.15; echo 'WARN: minor'; sleep 0.15; exit 1"}, ManagedConfig{
 			Out:    &out,
 			Width:  80,
 			Height: 24,
 			Timing: state.Timing{
 				MinRunning:       20 * time.Millisecond,
 				FinalDisplay:     20 * time.Millisecond,
-				LongRunningAfter: 50 * time.Millisecond,
+				LongRunningAfter: 250 * time.Millisecond,
 			},
 			Anims: Animations{
-				Running:     anims.Running,
+				Running:     &slowRunning,
 				LongRunning: anims.LongRunning,
 				Success:     anims.Success,
 				Failure:     anims.Failure,
@@ -313,7 +322,7 @@ func TestRunManaged_PTYSuccessAndFailure(t *testing.T) {
 		}
 		got := out.String()
 		if !strings.Contains(got, "Test Failed:") {
-			t.Errorf("expected Test Failed trigger label in output, got %q", got)
+			t.Errorf("expected immediate Test Failed trigger label even with 2s frame delay, got %q", got)
 		}
 		if strings.Contains(got, "Warning:") {
 			t.Errorf("lower-priority Warning must not downgrade active Test Failed rule")
@@ -376,6 +385,24 @@ func TestRun_InvalidCustomGIFWarnsAndFallsBackToDefault(t *testing.T) {
 	}
 	if !strings.Contains(lrOut.String(), "Warn Hit:") {
 		t.Errorf("expected log rule fallback animation to still render Warn Hit status")
+	}
+
+	// Invalid LogRules passed directly to Run must emit stderr warning and continue execution.
+	var badOut, badErr bytes.Buffer
+	badCode := Run(context.Background(), Options{
+		Command:         "sh",
+		Args:            []string{"-c", "echo still-runs"},
+		ForceManaged:    true,
+		LogRules:        []state.TriggerRule{{Name: "bad", Pattern: "[unclosed", Regex: true}},
+		Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+		UseCustomTiming: true,
+		IO:              PassthroughIO{Stdout: &badOut, Stderr: &badErr},
+	})
+	if badCode != 0 {
+		t.Fatalf("invalid log_rules exit code = %d, want 0", badCode)
+	}
+	if !strings.Contains(badErr.String(), "warning: invalid log_rules") {
+		t.Errorf("expected stderr warning for invalid log_rules, got %q", badErr.String())
 	}
 }
 

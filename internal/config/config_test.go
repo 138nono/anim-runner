@@ -300,4 +300,44 @@ subcommands = ["test"]
 	if _, err := Parse([]byte("[[log_rules]]\nname = \"empty\"\npattern = \"\"\n"), ""); err == nil {
 		t.Fatal("expected error for empty log_rules pattern")
 	}
+
+	// 3-level merge (global -> command-wide -> subcommand) and ~/ path expansion.
+	raw3 := `
+[[log_rules]]
+name = "stage"
+pattern = "init"
+label = "Global"
+gif = "~/gifs/global.gif"
+
+[[commands]]
+name = "go"
+  [[commands.log_rules]]
+  name = "stage"
+  pattern = "compile"
+  label = "GoCmd"
+  gif = "~/gifs/go.gif"
+
+[[commands]]
+name = "go"
+subcommands = ["test"]
+  [[commands.log_rules]]
+  name = "stage"
+  pattern = "RUN"
+  label = "GoTest"
+  gif = "~/gifs/go_test.gif"
+`
+	cfg3, err := Parse([]byte(raw3), "/cfg")
+	if err != nil {
+		t.Fatalf("Parse(3-level) error = %v", err)
+	}
+	cfg3.homeDir = "/home/tester"
+
+	goBuild := cfg3.Resolve("go", []string{"build"})
+	if len(goBuild.LogRules) != 1 || goBuild.LogRules[0].Label != "GoCmd" || goBuild.LogRules[0].GIFPath != "/home/tester/gifs/go.gif" {
+		t.Errorf("go build 2nd-level override = %+v", goBuild.LogRules)
+	}
+	goTest3 := cfg3.Resolve("go", []string{"test"})
+	if len(goTest3.LogRules) != 1 || goTest3.LogRules[0].Label != "GoTest" || goTest3.LogRules[0].GIFPath != "/home/tester/gifs/go_test.gif" {
+		t.Errorf("go test 3rd-level override = %+v", goTest3.LogRules)
+	}
 }
