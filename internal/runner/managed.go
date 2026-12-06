@@ -22,12 +22,23 @@ import (
 
 const ptyDrainTimeout = 100 * time.Millisecond
 
-// Animations bundles pre-baked animations for each lifecycle state.
+// Animations bundles pre-baked animations for each lifecycle state and optional log triggers.
 type Animations struct {
 	Running     *renderer.PrebakedAnimation
 	LongRunning *renderer.PrebakedAnimation
 	Success     *renderer.PrebakedAnimation
 	Failure     *renderer.PrebakedAnimation
+	Triggers    []*renderer.PrebakedAnimation
+}
+
+func (a Animations) triggerAt(idx int) *renderer.PrebakedAnimation {
+	if idx >= 0 && idx < len(a.Triggers) && a.Triggers[idx] != nil {
+		return a.Triggers[idx]
+	}
+	if a.LongRunning != nil {
+		return a.LongRunning
+	}
+	return a.Running
 }
 
 func (a Animations) forState(s state.State) *renderer.PrebakedAnimation {
@@ -50,11 +61,21 @@ func (a Animations) maxRows() int {
 			m = anim.Rows
 		}
 	}
+	for _, anim := range a.Triggers {
+		if anim != nil && anim.Rows > m {
+			m = anim.Rows
+		}
+	}
 	return m
 }
 
 func (a Animations) cleanupSequence() string {
 	for _, anim := range []*renderer.PrebakedAnimation{a.Running, a.LongRunning, a.Success, a.Failure} {
+		if seq := anim.CleanupSequence(); seq != "" {
+			return seq
+		}
+	}
+	for _, anim := range a.Triggers {
 		if seq := anim.CleanupSequence(); seq != "" {
 			return seq
 		}
@@ -71,6 +92,7 @@ type ManagedConfig struct {
 	Height   int
 	Timing   state.Timing
 	Anims    Animations
+	LogRules []state.TriggerRule
 }
 
 // RunManaged executes the command inside a Linux PTY while rendering
@@ -178,6 +200,15 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 		}()
 	}
 
+	var logMatcher *state.LogMatcher
+	if len(cfg.LogRules) > 0 {
+		if lm, lmErr := state.NewLogMatcher(cfg.LogRules); lmErr == nil {
+			logMatcher = lm
+		}
+	}
+	triggerCh := make(chan struct{}, 1)
+	var childExited atomic.Bool
+
 	// PTY output reader goroutine.
 	readDone := make(chan struct{})
 	wg.Add(1)
@@ -188,6 +219,12 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 		for {
 			n, rerr := ptmx.Read(buf)
 			if n > 0 {
+				if logMatcher != nil && !childExited.Load() && logMatcher.Feed(buf[:n]) {
+					select {
+					case triggerCh <- struct{}{}:
+					default:
+					}
+				}
 				_ = footer.WriteOutput(buf[:n])
 			}
 			// On Linux, closing the PTY slave raises syscall.EIO on master reads;
@@ -198,14 +235,13 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 		}
 	}()
 
-	// Running-state animation loop goroutine (transitions to long_running after threshold).
-	var childExited atomic.Bool
+	// Running-state animation loop goroutine (transitions to log_rules or long_running).
 	stopRunning := make(chan struct{})
 	var animWG sync.WaitGroup
 	animWG.Add(1)
 	go func() {
 		defer animWG.Done()
-		runAnimationLoop(ctx, stopRunning, interruptCh, &childExited, footer, cfg.Anims, cmdLabel, startTime, cfg.Timing.LongRunningAfter)
+		runAnimationLoop(ctx, stopRunning, interruptCh, triggerCh, &childExited, logMatcher, footer, cfg.Anims, cmdLabel, startTime, cfg.Timing.LongRunningAfter)
 	}()
 
 	waitErr := cmd.Wait()
@@ -263,7 +299,9 @@ func runAnimationLoop(
 	ctx context.Context,
 	stop <-chan struct{},
 	interrupt <-chan struct{},
+	trigger <-chan struct{},
 	childExited *atomic.Bool,
+	logMatcher *state.LogMatcher,
 	footer *terminal.FooterRegion,
 	anims Animations,
 	cmdLabel string,
@@ -272,11 +310,22 @@ func runAnimationLoop(
 ) {
 	activeState := state.Running
 	activeAnim := anims.Running
+	activeTriggerIdx := -1
+	activeTriggerLabel := ""
 	frameIdx := 0
 
 	for {
 		elapsed := time.Since(startTime)
-		if activeState == state.Running && !childExited.Load() && longRunningAfter > 0 && elapsed >= longRunningAfter && anims.LongRunning != nil {
+		if logMatcher != nil && !childExited.Load() {
+			if idx, rule, ok := logMatcher.Active(); ok && idx != activeTriggerIdx {
+				activeTriggerIdx = idx
+				activeTriggerLabel = rule.EffectiveLabel()
+				activeAnim = anims.triggerAt(idx)
+				frameIdx = 0
+			}
+		}
+
+		if activeTriggerIdx < 0 && activeState == state.Running && !childExited.Load() && longRunningAfter > 0 && elapsed >= longRunningAfter && anims.LongRunning != nil {
 			activeState = state.LongRunning
 			activeAnim = anims.LongRunning
 			frameIdx = 0
@@ -293,13 +342,18 @@ func runAnimationLoop(
 		}
 
 		// Clamp frame sleep so slow-frame running GIFs transition promptly at longRunningAfter.
-		if activeState == state.Running && !childExited.Load() && longRunningAfter > 0 && elapsed < longRunningAfter && anims.LongRunning != nil {
+		if activeTriggerIdx < 0 && activeState == state.Running && !childExited.Load() && longRunningAfter > 0 && elapsed < longRunningAfter && anims.LongRunning != nil {
 			if untilSwitch := longRunningAfter - elapsed; untilSwitch < delay {
 				delay = untilSwitch
 			}
 		}
 
-		status := state.FormatStatus(activeState, cmdLabel, elapsed, 0)
+		var status string
+		if activeTriggerIdx >= 0 {
+			status = state.FormatStatusWithLabel(activeTriggerLabel, cmdLabel, elapsed)
+		} else {
+			status = state.FormatStatus(activeState, cmdLabel, elapsed, 0)
+		}
 		lines := renderer.ComposeLines(frame, status, footer.Width())
 		footer.RenderFooter(lines)
 
@@ -314,6 +368,8 @@ func runAnimationLoop(
 		case <-ctx.Done():
 			timer.Stop()
 			return
+		case <-trigger:
+			timer.Stop()
 		case <-timer.C:
 		}
 	}

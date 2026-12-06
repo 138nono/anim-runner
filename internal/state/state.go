@@ -90,6 +90,16 @@ func FormatStatus(s State, command string, elapsed time.Duration, exitCode int) 
 	}
 }
 
+// FormatStatusWithLabel formats a single-line status message with a custom
+// prefix label (used when a log-keyword trigger rule is active).
+func FormatStatusWithLabel(label, command string, elapsed time.Duration) string {
+	lbl := strings.TrimSpace(label)
+	if lbl == "" {
+		lbl = "Running"
+	}
+	return fmt.Sprintf("%s: %s (%.1fs)", lbl, command, elapsed.Seconds())
+}
+
 // RemainingMinRunning returns how much longer the running state should stay visible.
 func RemainingMinRunning(elapsed, minRunning time.Duration) time.Duration {
 	if minRunning <= 0 || elapsed >= minRunning {

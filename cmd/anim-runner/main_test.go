@@ -203,6 +203,13 @@ func TestMergeOptions_HookModeAndPrecedence(t *testing.T) {
 	if opts5.RendererMode != renderer.ModeSixel {
 		t.Errorf("RendererMode = %q, want sixel", opts5.RendererMode)
 	}
+
+	opts6 := mergeOptions(cliConfig{command: "go", cmdArgs: []string{"test"}}, config.Resolved{
+		LogRules: []state.TriggerRule{{Name: "warn", Pattern: "WARN", Label: "Warning"}},
+	}, &bytes.Buffer{}, &bytes.Buffer{})
+	if len(opts6.LogRules) != 1 || opts6.LogRules[0].Name != "warn" {
+		t.Errorf("mergeOptions did not forward LogRules: %+v", opts6.LogRules)
+	}
 }
 
 func TestPreviewSubcommand(t *testing.T) {
