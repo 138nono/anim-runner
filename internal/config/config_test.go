@@ -241,3 +241,63 @@ renderer = "kitty"
 		t.Fatal("expected error for invalid default.renderer, got nil")
 	}
 }
+
+func TestParseAndResolve_LogRulesMergeAndValidation(t *testing.T) {
+	raw := `
+[[log_rules]]
+name = "warn"
+pattern = "WARN"
+ignore_case = true
+label = "Warning"
+priority = 10
+gif = "gifs/warn.gif"
+
+[[commands]]
+name = "go"
+subcommands = ["test"]
+
+  [[commands.log_rules]]
+  name = "warn"
+  pattern = "WARN"
+  label = "Go Test Warn"
+  priority = 15
+  gif = "gifs/go_warn.gif"
+
+  [[commands.log_rules]]
+  name = "fail"
+  pattern = "^--- FAIL:"
+  regex = true
+  label = "Test Failed"
+  priority = 20
+`
+	cfg, err := Parse([]byte(raw), "/cfg")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	// Unmatched command inherits global log_rules.
+	other := cfg.Resolve("make", nil)
+	if len(other.LogRules) != 1 || other.LogRules[0].GIFPath != "/cfg/gifs/warn.gif" {
+		t.Fatalf("make LogRules = %+v", other.LogRules)
+	}
+
+	// `go test` overrides "warn" by name and appends "fail".
+	goTest := cfg.Resolve("go", []string{"test"})
+	if len(goTest.LogRules) != 2 {
+		t.Fatalf("go test len(LogRules) = %d, want 2", len(goTest.LogRules))
+	}
+	if goTest.LogRules[0].Label != "Go Test Warn" || goTest.LogRules[0].GIFPath != "/cfg/gifs/go_warn.gif" || goTest.LogRules[0].Priority != 15 {
+		t.Errorf("overridden warn rule = %+v", goTest.LogRules[0])
+	}
+	if goTest.LogRules[1].Name != "fail" || !goTest.LogRules[1].Regex || goTest.LogRules[1].Priority != 20 {
+		t.Errorf("appended fail rule = %+v", goTest.LogRules[1])
+	}
+
+	// Invalid regex or empty pattern must fail at Parse time.
+	if _, err := Parse([]byte("[[log_rules]]\nname = \"bad\"\npattern = \"[unclosed\"\nregex = true\n"), ""); err == nil {
+		t.Fatal("expected error for invalid log_rules regex")
+	}
+	if _, err := Parse([]byte("[[log_rules]]\nname = \"empty\"\npattern = \"\"\n"), ""); err == nil {
+		t.Fatal("expected error for empty log_rules pattern")
+	}
+}

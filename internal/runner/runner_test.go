@@ -283,6 +283,48 @@ func TestRunManaged_PTYSuccessAndFailure(t *testing.T) {
 			t.Errorf("expected prompt transition to Still running despite 2s frame delay")
 		}
 	})
+
+	t.Run("log keyword rule switches status and animation immediately and resists downgrade", func(t *testing.T) {
+		var out bytes.Buffer
+		code := RunManaged(context.Background(), "sh", []string{"-c", "printf '\\033[31m--- FAIL: TestX\\033[0m\\n'; sleep 0.15; echo 'WARN: minor'; sleep 0.15; exit 1"}, ManagedConfig{
+			Out:    &out,
+			Width:  80,
+			Height: 24,
+			Timing: state.Timing{
+				MinRunning:       20 * time.Millisecond,
+				FinalDisplay:     20 * time.Millisecond,
+				LongRunningAfter: 50 * time.Millisecond,
+			},
+			Anims: Animations{
+				Running:     anims.Running,
+				LongRunning: anims.LongRunning,
+				Success:     anims.Success,
+				Failure:     anims.Failure,
+				Triggers:    []*renderer.PrebakedAnimation{anims.LongRunning, anims.Failure},
+			},
+			LogRules: []state.TriggerRule{
+				{Name: "warn", Pattern: "WARN", Label: "Warning", Priority: 10},
+				{Name: "fail", Pattern: `^--- FAIL:`, Regex: true, Label: "Test Failed", Priority: 20},
+			},
+		}, PassthroughIO{Stdout: &out, Stderr: &out})
+
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1", code)
+		}
+		got := out.String()
+		if !strings.Contains(got, "Test Failed:") {
+			t.Errorf("expected Test Failed trigger label in output, got %q", got)
+		}
+		if strings.Contains(got, "Warning:") {
+			t.Errorf("lower-priority Warning must not downgrade active Test Failed rule")
+		}
+		if strings.Contains(got, "Still running:") {
+			t.Errorf("long_running timer must not override active log trigger rule")
+		}
+		if !strings.Contains(got, "Failed (exit 1):") {
+			t.Errorf("expected final Failure status on exit")
+		}
+	})
 }
 
 func TestRun_InvalidCustomGIFWarnsAndFallsBackToDefault(t *testing.T) {
@@ -311,6 +353,29 @@ func TestRun_InvalidCustomGIFWarnsAndFallsBackToDefault(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "fallback-ok") || !strings.Contains(stdout.String(), "Failed (exit 3):") {
 		t.Errorf("expected default GIF managed output, got %q", stdout.String())
+	}
+
+	// Broken log rule custom GIF must warn and fall back without blocking execution.
+	var lrOut, lrErr bytes.Buffer
+	lrCode := Run(context.Background(), Options{
+		Command:      "sh",
+		Args:         []string{"-c", "echo WARN_HIT; sleep 0.08"},
+		ForceManaged: true,
+		LogRules: []state.TriggerRule{
+			{Name: "warn", Pattern: "WARN_HIT", Label: "Warn Hit", GIFPath: "/nonexistent/warn.gif"},
+		},
+		Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+		UseCustomTiming: true,
+		IO:              PassthroughIO{Stdout: &lrOut, Stderr: &lrErr},
+	})
+	if lrCode != 0 {
+		t.Fatalf("broken log rule gif exit code = %d, want 0", lrCode)
+	}
+	if !strings.Contains(lrErr.String(), "warning: failed to load log rule") {
+		t.Errorf("expected stderr warning for broken log rule gif, got %q", lrErr.String())
+	}
+	if !strings.Contains(lrOut.String(), "Warn Hit:") {
+		t.Errorf("expected log rule fallback animation to still render Warn Hit status")
 	}
 }
 
