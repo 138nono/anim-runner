@@ -25,6 +25,7 @@ type Options struct {
 	LongRunningGIFPath string
 	SuccessGIFPath     string
 	FailureGIFPath     string
+	LogRules           []state.TriggerRule
 	Timing             state.Timing
 	UseCustomTiming    bool
 	IO                 PassthroughIO
@@ -100,6 +101,7 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 		Height:   termH,
 		Timing:   timing,
 		Anims:    anims,
+		LogRules: opts.LogRules,
 	}, opts.IO)
 }
 
@@ -160,12 +162,40 @@ func loadAnimations(opts Options, mode renderer.Mode, ttyFD uintptr, hasTTY bool
 		return Animations{}, err
 	}
 
+	var triggers []*renderer.PrebakedAnimation
+	if len(opts.LogRules) > 0 {
+		triggers = make([]*renderer.PrebakedAnimation, len(opts.LogRules))
+		for i, rule := range opts.LogRules {
+			if rule.GIFPath == "" {
+				triggers[i] = longRunning
+				continue
+			}
+			triggers[i] = loadTriggerAnimation(rule, animOpts, preOpts, longRunning, warnOut)
+		}
+	}
+
 	return Animations{
 		Running:     running,
 		LongRunning: longRunning,
 		Success:     success,
 		Failure:     failure,
+		Triggers:    triggers,
 	}, nil
+}
+
+func loadTriggerAnimation(rule state.TriggerRule, animOpts animation.Options, preOpts renderer.PrebakeOptions, fallback *renderer.PrebakedAnimation, warnOut io.Writer) *renderer.PrebakedAnimation {
+	seq, err := animation.DecodeFile(rule.GIFPath, animOpts)
+	if err == nil {
+		if pre, perr := renderer.PrebakeWithOptions(seq, preOpts); perr == nil {
+			return pre
+		} else {
+			err = perr
+		}
+	}
+	if warnOut != nil {
+		_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: failed to load log rule %q gif %q: %v (using default)\n", rule.EffectiveLabel(), rule.GIFPath, err)
+	}
+	return fallback
 }
 
 func loadStateAnimation(customPath string, st state.State, animOpts animation.Options, preOpts renderer.PrebakeOptions, warnOut io.Writer) (*renderer.PrebakedAnimation, error) {
