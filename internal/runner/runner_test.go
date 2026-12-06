@@ -334,6 +334,46 @@ func TestRunManaged_PTYSuccessAndFailure(t *testing.T) {
 			t.Errorf("expected final Failure status on exit")
 		}
 	})
+
+	t.Run("unterminated EOF output triggers via Flush and wakes 2s slow frame with LongRunningAfter=0", func(t *testing.T) {
+		slowRunning := *anims.Running
+		slowRunning.Frames = []renderer.PrebakedFrame{
+			{
+				Lines: anims.Running.Frames[0].Lines,
+				Width: anims.Running.Frames[0].Width,
+				Delay: 2 * time.Second,
+			},
+		}
+
+		var out bytes.Buffer
+		code := RunManaged(context.Background(), "sh", []string{"-c", "printf 'WARN_EOF'"}, ManagedConfig{
+			Out:    &out,
+			Width:  80,
+			Height: 24,
+			Timing: state.Timing{
+				MinRunning:       100 * time.Millisecond,
+				FinalDisplay:     20 * time.Millisecond,
+				LongRunningAfter: 0,
+			},
+			Anims: Animations{
+				Running:     &slowRunning,
+				LongRunning: anims.LongRunning,
+				Success:     anims.Success,
+				Failure:     anims.Failure,
+				Triggers:    []*renderer.PrebakedAnimation{anims.LongRunning},
+			},
+			LogRules: []state.TriggerRule{
+				{Name: "eof_warn", Pattern: "WARN_EOF", Label: "EOF Warn"},
+			},
+		}, PassthroughIO{Stdout: &out, Stderr: &out})
+
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		if !strings.Contains(out.String(), "EOF Warn:") {
+			t.Errorf("expected Flush() to trigger EOF Warn even on instant unterminated output with 2s frame delay")
+		}
+	})
 }
 
 func TestRun_InvalidCustomGIFWarnsAndFallsBackToDefault(t *testing.T) {
