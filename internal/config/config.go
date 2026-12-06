@@ -18,11 +18,23 @@ import (
 type Config struct {
 	Default             Defaults      `toml:"default"`
 	PassthroughCommands []string      `toml:"passthrough_commands"`
+	LogRules            []LogRule     `toml:"log_rules"`
 	Commands            []CommandRule `toml:"commands"`
 	Warnings            []string      `toml:"-"`
 
 	baseDir string
 	homeDir string
+}
+
+// LogRule configures a log-keyword trigger rule in config.toml.
+type LogRule struct {
+	Name       string `toml:"name"`
+	Pattern    string `toml:"pattern"`
+	Regex      bool   `toml:"regex"`
+	IgnoreCase bool   `toml:"ignore_case"`
+	Label      string `toml:"label"`
+	GIF        string `toml:"gif"`
+	Priority   int    `toml:"priority"`
 }
 
 // Defaults defines fallback animation and timing settings.
@@ -40,16 +52,17 @@ type Defaults struct {
 
 // CommandRule binds a command (and optional subcommands) to specific GIFs or passthrough behavior.
 type CommandRule struct {
-	Name               string   `toml:"name"`
-	Subcommands        []string `toml:"subcommands"`
-	Passthrough        bool     `toml:"passthrough"`
-	Renderer           string   `toml:"renderer"`
-	Height             int      `toml:"height"`
-	LongRunningAfterMS *int     `toml:"long_running_after_ms"`
-	RunningGIF         string   `toml:"running_gif"`
-	LongRunningGIF     string   `toml:"long_running_gif"`
-	SuccessGIF         string   `toml:"success_gif"`
-	FailureGIF         string   `toml:"failure_gif"`
+	Name               string    `toml:"name"`
+	Subcommands        []string  `toml:"subcommands"`
+	Passthrough        bool      `toml:"passthrough"`
+	Renderer           string    `toml:"renderer"`
+	Height             int       `toml:"height"`
+	LongRunningAfterMS *int      `toml:"long_running_after_ms"`
+	RunningGIF         string    `toml:"running_gif"`
+	LongRunningGIF     string    `toml:"long_running_gif"`
+	SuccessGIF         string    `toml:"success_gif"`
+	FailureGIF         string    `toml:"failure_gif"`
+	LogRules           []LogRule `toml:"log_rules"`
 }
 
 // DefaultPath returns the XDG Base Directory compliant config path:
@@ -155,6 +168,9 @@ func Parse(data []byte, baseDir string) (*Config, error) {
 		}
 		cfg.Default.Renderer = string(mode)
 	}
+	if err := validateLogRules("log_rules", cfg.LogRules); err != nil {
+		return nil, err
+	}
 	for i := range cfg.Commands {
 		if strings.TrimSpace(cfg.Commands[i].Renderer) != "" {
 			mode, rerr := renderer.ParseMode(cfg.Commands[i].Renderer)
@@ -162,6 +178,9 @@ func Parse(data []byte, baseDir string) (*Config, error) {
 				return nil, fmt.Errorf("commands[%d].renderer: %w", i, rerr)
 			}
 			cfg.Commands[i].Renderer = string(mode)
+		}
+		if err := validateLogRules(fmt.Sprintf("commands[%d].log_rules", i), cfg.Commands[i].LogRules); err != nil {
+			return nil, err
 		}
 	}
 
@@ -219,4 +238,26 @@ func (c *Config) defaultTiming() state.Timing {
 		FinalDisplay:     time.Duration(finalMS) * time.Millisecond,
 		LongRunningAfter: time.Duration(longMS) * time.Millisecond,
 	}
+}
+
+func validateLogRules(scope string, rules []LogRule) error {
+	if len(rules) == 0 {
+		return nil
+	}
+	triggers := make([]state.TriggerRule, 0, len(rules))
+	for _, r := range rules {
+		triggers = append(triggers, state.TriggerRule{
+			Name:       r.Name,
+			Pattern:    r.Pattern,
+			Regex:      r.Regex,
+			IgnoreCase: r.IgnoreCase,
+			Label:      r.Label,
+			GIFPath:    r.GIF,
+			Priority:   r.Priority,
+		})
+	}
+	if _, err := state.NewLogMatcher(triggers); err != nil {
+		return fmt.Errorf("%s: %w", scope, err)
+	}
+	return nil
 }

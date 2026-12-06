@@ -51,3 +51,27 @@ subcommands = ["build"]
 name = "docker"
 subcommands = ["exec", "run"]
 passthrough = true
+
+# ログ内の特定キーワード／正規表現をリアルタイム検知して演出を切り替えるルール（任意）
+# ANSI カラーコードは自動除去されたうえで照合されます。
+# priority が高いルールが発動中は、より低い priority のルールでは上書きされません。
+# [[log_rules]]
+# name = "warning"
+# pattern = "WARN"
+# ignore_case = true
+# label = "Warning"
+# priority = 10
+# gif = "~/.config/anim-runner/gifs/warn.gif" # 省略時は long_running 用 GIF（未設定時は同梱デフォルト）を使用
+#
+# コマンド単位で専用ルールを追加・同名上書きする例（[[commands]] 配下に記述）:
+# [[commands]]
+# name = "go"
+# subcommands = ["test"]
+#
+#   [[commands.log_rules]]
+#   name = "test_fail"
+#   pattern = "^--- FAIL:"
+#   regex = true
+#   label = "Test Failed"
+#   priority = 20
+#   gif = "~/.config/anim-runner/gifs/damage.gif"
