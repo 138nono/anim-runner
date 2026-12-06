@@ -93,15 +93,29 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 		out = os.Stdout
 	}
 
+	var logMatcher *state.LogMatcher
+	var activeRules []state.TriggerRule
+	if len(opts.LogRules) > 0 {
+		lm, lmErr := state.NewLogMatcher(opts.LogRules)
+		if lmErr != nil {
+			_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: invalid log_rules: %v (disabling log triggers)\n", lmErr)
+		} else {
+			logMatcher = lm
+			activeRules = opts.LogRules
+		}
+	}
+
 	return RunManagedResult(ctx, opts.Command, opts.Args, ManagedConfig{
-		Out:      out,
-		TTYFD:    stdoutFD,
-		HasTTYFD: hasTTY,
-		Width:    termW,
-		Height:   termH,
-		Timing:   timing,
-		Anims:    anims,
-		LogRules: opts.LogRules,
+		Out:        out,
+		WarnOut:    warnOut,
+		TTYFD:      stdoutFD,
+		HasTTYFD:   hasTTY,
+		Width:      termW,
+		Height:     termH,
+		Timing:     timing,
+		Anims:      anims,
+		LogRules:   activeRules,
+		LogMatcher: logMatcher,
 	}, opts.IO)
 }
 
@@ -165,12 +179,19 @@ func loadAnimations(opts Options, mode renderer.Mode, ttyFD uintptr, hasTTY bool
 	var triggers []*renderer.PrebakedAnimation
 	if len(opts.LogRules) > 0 {
 		triggers = make([]*renderer.PrebakedAnimation, len(opts.LogRules))
+		gifCache := make(map[string]*renderer.PrebakedAnimation)
 		for i, rule := range opts.LogRules {
 			if rule.GIFPath == "" {
 				triggers[i] = longRunning
 				continue
 			}
-			triggers[i] = loadTriggerAnimation(rule, animOpts, preOpts, longRunning, warnOut)
+			if cached, ok := gifCache[rule.GIFPath]; ok {
+				triggers[i] = cached
+				continue
+			}
+			loaded := loadTriggerAnimation(rule, animOpts, preOpts, longRunning, warnOut)
+			gifCache[rule.GIFPath] = loaded
+			triggers[i] = loaded
 		}
 	}
 

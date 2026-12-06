@@ -15,6 +15,7 @@ func TestStripANSI(t *testing.T) {
 	}{
 		{name: "plain", in: "hello world", want: "hello world"},
 		{name: "csi colors", in: "\x1b[31m--- FAIL:\x1b[0m TestFoo", want: "--- FAIL: TestFoo"},
+		{name: "tput sgr0 nF sequence", in: "\x1b(B\x1b[m--- FAIL: TestX", want: "--- FAIL: TestX"},
 		{name: "osc8 link", in: "\x1b]8;;https://example.com\x07WARN\x1b]8;;\x07: slow", want: "WARN: slow"},
 		{name: "osc ST", in: "\x1b]0;title\x1b\\ready", want: "ready"},
 		{name: "dcs sixel", in: "pre\x1bP0;1;q#0\x1b\\post", want: "prepost"},
@@ -147,5 +148,51 @@ func TestFormatStatusWithLabel(t *testing.T) {
 	}
 	if gotEmpty := FormatStatusWithLabel("", "cmd", time.Second); gotEmpty != "Running: cmd (1.0s)" {
 		t.Errorf("empty label got %q, want Running: cmd (1.0s)", gotEmpty)
+	}
+}
+
+func TestLogMatcher_FlushUTF8SplitRegexIgnoreCaseAndEffectiveLabel(t *testing.T) {
+	if got := (TriggerRule{Label: "Custom", Name: "n"}).EffectiveLabel(); got != "Custom" {
+		t.Errorf("EffectiveLabel(Label) = %q, want Custom", got)
+	}
+	if got := (TriggerRule{Name: "warn_rule"}).EffectiveLabel(); got != "warn_rule" {
+		t.Errorf("EffectiveLabel(Name) = %q, want warn_rule", got)
+	}
+	if got := (TriggerRule{}).EffectiveLabel(); got != "Running" {
+		t.Errorf("EffectiveLabel(empty) = %q, want Running", got)
+	}
+
+	m, err := NewLogMatcher([]TriggerRule{
+		{Name: "jp_warn", Pattern: "警告", Label: "警告検知", Priority: 5},
+		{Name: "re_err", Pattern: `^error:\s+fatal`, Regex: true, IgnoreCase: true, Label: "Fatal", Priority: 15},
+	})
+	if err != nil {
+		t.Fatalf("NewLogMatcher() error = %v", err)
+	}
+
+	// Split a multi-byte UTF-8 character across two Feed calls without trailing newline, then Flush().
+	jpBytes := []byte("\x1b(B\x1b[33m警告: メモリ不足\x1b[0m")
+	splitAt := len("\x1b(B\x1b[33m") + 2 // mid-UTF-8 rune
+	if m.Feed(jpBytes[:splitAt]) {
+		t.Errorf("partial UTF-8 chunk should not trigger before newline/Flush")
+	}
+	if m.Feed(jpBytes[splitAt:]) {
+		t.Errorf("unterminated line should wait for Flush")
+	}
+	if !m.Flush() {
+		t.Fatalf("Flush() = false, want true for buffered UTF-8 line")
+	}
+	_, rule, ok := m.Active()
+	if !ok || rule.Name != "jp_warn" {
+		t.Fatalf("active after Flush = (%v, %+v), want jp_warn", ok, rule)
+	}
+
+	// Regex + IgnoreCase with tput sgr0 prefix (\x1b(B\x1b[m).
+	if !m.Feed([]byte("\x1b(B\x1b[mERROR:   FATAL crash\n")) {
+		t.Fatalf("expected case-insensitive anchored regex to match after nF strip")
+	}
+	_, rule, _ = m.Active()
+	if rule.Name != "re_err" {
+		t.Fatalf("active = %q, want re_err", rule.Name)
 	}
 }

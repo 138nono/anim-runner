@@ -21,14 +21,16 @@ type Animations struct {
 
 // ManagedConfig configures Managed PTY execution.
 type ManagedConfig struct {
-	Out      io.Writer
-	TTYFD    uintptr
-	HasTTYFD bool
-	Width    int
-	Height   int
-	Timing   state.Timing
-	Anims    Animations
-	LogRules []state.TriggerRule
+	Out        io.Writer
+	WarnOut    io.Writer
+	TTYFD      uintptr
+	HasTTYFD   bool
+	Width      int
+	Height     int
+	Timing     state.Timing
+	Anims      Animations
+	LogRules   []state.TriggerRule
+	LogMatcher *state.LogMatcher
 }
 
 // RunManaged falls back transparently to Passthrough Mode on non-Unix platforms
