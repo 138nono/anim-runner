@@ -21,6 +21,7 @@ type Resolved struct {
 	LongRunningGIF string
 	SuccessGIF     string
 	FailureGIF     string
+	LogRules       []state.TriggerRule
 }
 
 // Resolve computes effective settings for the given command and arguments.
@@ -43,6 +44,7 @@ func (c *Config) Resolve(command string, args []string) Resolved {
 		LongRunningGIF: c.resolvePath(c.Default.LongRunningGIF),
 		SuccessGIF:     c.resolvePath(c.Default.SuccessGIF),
 		FailureGIF:     c.resolvePath(c.Default.FailureGIF),
+		LogRules:       c.convertLogRules(c.LogRules),
 	}
 
 	cmdBase := normalizeCommandName(command)
@@ -138,6 +140,49 @@ func (c *Config) applyRule(res *Resolved, rule CommandRule) {
 	if p := c.resolvePath(rule.FailureGIF); p != "" {
 		res.FailureGIF = p
 	}
+	if len(rule.LogRules) > 0 {
+		res.LogRules = mergeTriggerRules(res.LogRules, c.convertLogRules(rule.LogRules))
+	}
+}
+
+func (c *Config) convertLogRules(rules []LogRule) []state.TriggerRule {
+	if len(rules) == 0 {
+		return nil
+	}
+	out := make([]state.TriggerRule, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, state.TriggerRule{
+			Name:       strings.TrimSpace(r.Name),
+			Pattern:    r.Pattern,
+			Regex:      r.Regex,
+			IgnoreCase: r.IgnoreCase,
+			Label:      strings.TrimSpace(r.Label),
+			GIFPath:    c.resolvePath(r.GIF),
+			Priority:   r.Priority,
+		})
+	}
+	return out
+}
+
+func mergeTriggerRules(base, overrides []state.TriggerRule) []state.TriggerRule {
+	out := make([]state.TriggerRule, len(base))
+	copy(out, base)
+	for _, ov := range overrides {
+		replaced := false
+		if ov.Name != "" {
+			for i := range out {
+				if strings.EqualFold(out[i].Name, ov.Name) {
+					out[i] = ov
+					replaced = true
+					break
+				}
+			}
+		}
+		if !replaced {
+			out = append(out, ov)
+		}
+	}
+	return out
 }
 
 func normalizeCommandName(cmd string) string {

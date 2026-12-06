@@ -10,23 +10,27 @@ import (
 	"github.com/138nono/anim-runner/internal/state"
 )
 
-// Animations bundles pre-baked animations for each lifecycle state.
+// Animations bundles pre-baked animations for each lifecycle state and optional log triggers.
 type Animations struct {
 	Running     *renderer.PrebakedAnimation
 	LongRunning *renderer.PrebakedAnimation
 	Success     *renderer.PrebakedAnimation
 	Failure     *renderer.PrebakedAnimation
+	Triggers    []*renderer.PrebakedAnimation
 }
 
 // ManagedConfig configures Managed PTY execution.
 type ManagedConfig struct {
-	Out      io.Writer
-	TTYFD    uintptr
-	HasTTYFD bool
-	Width    int
-	Height   int
-	Timing   state.Timing
-	Anims    Animations
+	Out        io.Writer
+	WarnOut    io.Writer
+	TTYFD      uintptr
+	HasTTYFD   bool
+	Width      int
+	Height     int
+	Timing     state.Timing
+	Anims      Animations
+	LogRules   []state.TriggerRule
+	LogMatcher *state.LogMatcher
 }
 
 // RunManaged falls back transparently to Passthrough Mode on non-Unix platforms

@@ -6,7 +6,7 @@ tags:
   - golang
   - cli
   - spec
-status: Sixel / Kitty グラフィックス対応済み（Phase 5）
+status: 全バックログ実装済み（Phase 6）
 ---
 
 # anim-runner 要件定義・基本仕様書 (v2.2)
@@ -37,12 +37,13 @@ status: Sixel / Kitty グラフィックス対応済み（Phase 5）
 ## 3. ステート（状態）と画面演出要件
 
 ### 3.1 ステートの種類
-以下の 4 ステートを備え、長時間実行コマンドの演出切り替えにも対応する。
+基本の 4 ステートに加え、`config.toml` の `log_rules` によるログ検知での動的切り替えに対応する。
 
 | ステート | 発火条件・タイミング | 表示内容イメージ |
 | :--- | :--- | :--- |
 | **`running`** | コマンド実行開始時 | 実行中 GIF ＋ コマンド名・経過時間（例: `Running: go build (1.2s)`） |
 | **`long_running`** | 実行時間が閾値（デフォルト 5 秒、`long_running_after_ms` で設定可）を超過時 | 長時間実行 GIF ＋ 継続メッセージ・経過時間（例: `Still running: docker build . (6.5s)`） |
+| **ログ検知ルール（`log_rules`）** | 実行中ログ（ANSI 除去後）が `config.toml` の部分文字列／RE2 正規表現に一致時（優先度制御あり） | ルール指定 GIF（省略時は `long_running` 用 GIF／未設定時は同梱デフォルト）＋ カスタムラベル・経過時間（例: `Test Failed: go test ./... (1.8s)`） |
 | **`success`** | Exit Code `0` で正常終了時 | 成功 GIF（エフェクト） ＋ 成功メッセージ・所要時間 |
 | **`failure`** | Exit Code `0以外` で異常終了時 | 失敗 GIF（エフェクト） ＋ 失敗メッセージ・Exit Code |
 
@@ -111,7 +112,7 @@ $ go test -v ./...
 ---
 
 ## 6. 今後の拡張アイデア（Backlog）
-* ログ内の特定キーワード検知によるステート切り替え
+（v2.2 計画時の主要バックログ項目 — `long_running`・Sixel / Kitty レンダラー・ログ内キーワード検知 — はすべて Phase 4〜6 で実装済み。）
 
 ---
 
@@ -176,7 +177,7 @@ anim-runner/
 │   ├── default_success.gif       # デフォルトGIF（成功時）
 │   └── default_failure.gif       # デフォルトGIF（失敗時）
 ├── internal/
-│   ├── state/                    # ステート定義（running/long_running/success/failure）および表示時間管理
+│   ├── state/                    # ステート定義・表示時間管理・ログキーワード検知（LogMatcher）
 │   ├── animation/                # GIFデコード、Disposal合成、リサイズ
 │   ├── renderer/                 # マルチプロトコル（halfblock / sixel / kitty）プリベイク・ステータス合成
 │   ├── terminal/                 # TTY判定、端末サイズ取得、下部固定描画領域、端末復旧ガード
