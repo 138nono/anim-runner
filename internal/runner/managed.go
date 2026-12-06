@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -85,14 +86,16 @@ func (a Animations) cleanupSequence() string {
 
 // ManagedConfig configures Managed PTY execution.
 type ManagedConfig struct {
-	Out      io.Writer
-	TTYFD    uintptr
-	HasTTYFD bool
-	Width    int
-	Height   int
-	Timing   state.Timing
-	Anims    Animations
-	LogRules []state.TriggerRule
+	Out        io.Writer
+	WarnOut    io.Writer
+	TTYFD      uintptr
+	HasTTYFD   bool
+	Width      int
+	Height     int
+	Timing     state.Timing
+	Anims      Animations
+	LogRules   []state.TriggerRule
+	LogMatcher *state.LogMatcher
 }
 
 // RunManaged executes the command inside a Linux PTY while rendering
@@ -200,9 +203,19 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 		}()
 	}
 
-	var logMatcher *state.LogMatcher
-	if len(cfg.LogRules) > 0 {
-		if lm, lmErr := state.NewLogMatcher(cfg.LogRules); lmErr == nil {
+	logMatcher := cfg.LogMatcher
+	if logMatcher == nil && len(cfg.LogRules) > 0 {
+		lm, lmErr := state.NewLogMatcher(cfg.LogRules)
+		if lmErr != nil {
+			warnOut := cfg.WarnOut
+			if warnOut == nil {
+				warnOut = fallbackIO.Stderr
+			}
+			if warnOut == nil {
+				warnOut = os.Stderr
+			}
+			_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: invalid log_rules: %v (disabling log triggers)\n", lmErr)
+		} else {
 			logMatcher = lm
 		}
 	}
@@ -228,8 +241,14 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 				_ = footer.WriteOutput(buf[:n])
 			}
 			// On Linux, closing the PTY slave raises syscall.EIO on master reads;
-			// treat EOF, EIO, closed fd, or any read failure as stream end.
+			// flush any trailing unterminated log line before ending the stream.
 			if rerr != nil {
+				if logMatcher != nil && !childExited.Load() && logMatcher.Flush() {
+					select {
+					case triggerCh <- struct{}{}:
+					default:
+					}
+				}
 				return
 			}
 		}
@@ -316,7 +335,9 @@ func runAnimationLoop(
 
 	for {
 		elapsed := time.Since(startTime)
-		if logMatcher != nil && !childExited.Load() {
+		// Any rule recorded in logMatcher was matched while reading child output;
+		// always reflect it without re-checking childExited to avoid scheduling races.
+		if logMatcher != nil {
 			if idx, rule, ok := logMatcher.Active(); ok && idx != activeTriggerIdx {
 				activeTriggerIdx = idx
 				activeTriggerLabel = rule.EffectiveLabel()

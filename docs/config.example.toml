@@ -61,7 +61,7 @@ passthrough = true
 # ignore_case = true
 # label = "Warning"
 # priority = 10
-# gif = "~/.config/anim-runner/gifs/warn.gif" # 省略時は同梱デフォルト GIF を使用
+# gif = "~/.config/anim-runner/gifs/warn.gif" # 省略時は long_running 用 GIF（未設定時は同梱デフォルト）を使用
 #
 # コマンド単位で専用ルールを追加・同名上書きする例（[[commands]] 配下に記述）:
 # [[commands]]
