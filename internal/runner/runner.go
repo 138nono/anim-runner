@@ -19,6 +19,7 @@ type Options struct {
 	Args               []string
 	ForcePassthrough   bool
 	ForceManaged       bool
+	RendererMode       renderer.Mode
 	HeightRows         int
 	RunningGIFPath     string
 	LongRunningGIFPath string
@@ -68,7 +69,13 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 		warnOut = os.Stderr
 	}
 
-	anims, err := loadAnimations(opts, termH, warnOut)
+	concreteRenderer := renderer.ResolveMode(opts.RendererMode, opts.LookupEnv)
+	anims, err := loadAnimations(opts, concreteRenderer, stdoutFD, hasTTY, termH, warnOut)
+	if err != nil && concreteRenderer != renderer.ModeHalfBlock {
+		// Fall back to halfblock before giving up to Passthrough Mode.
+		_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: %s renderer failed: %v (falling back to halfblock)\n", concreteRenderer, err)
+		anims, err = loadAnimations(opts, renderer.ModeHalfBlock, stdoutFD, hasTTY, termH, warnOut)
+	}
 	if err != nil {
 		// Renderer/GIF failure must never block child execution.
 		_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: animation unavailable: %v (running in passthrough)\n", err)
@@ -96,29 +103,59 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 	}, opts.IO)
 }
 
-func loadAnimations(opts Options, termHeight int, warnOut io.Writer) (Animations, error) {
+// ConfigureAnimationOptions computes pixel and cell scaling parameters for the
+// chosen concrete renderer mode.
+func ConfigureAnimationOptions(targetRows int, mode renderer.Mode, ttyFD uintptr, hasTTY bool, termHeight int) animation.Options {
 	animOpts := animation.DefaultOptions()
-	if opts.HeightRows > 0 {
-		animOpts.TargetRows = opts.HeightRows
+	if targetRows > 0 {
+		animOpts.TargetRows = targetRows
 	}
-	// Clamp animation height so the footer never exceeds the terminal viewport.
 	if maxRows := terminal.MaxAnimationRows(termHeight, animation.DefaultTargetRows); animOpts.TargetRows > maxRows {
 		animOpts.TargetRows = maxRows
 	}
 
-	running, err := loadStateAnimation(opts.RunningGIFPath, state.Running, animOpts, warnOut)
+	if mode != renderer.ModeSixel && mode != renderer.ModeKitty {
+		return animOpts
+	}
+
+	cellW, cellH, exact := terminal.DefaultCellPixelWidth, terminal.DefaultCellPixelHeight, false
+	if hasTTY {
+		cellW, cellH, exact = terminal.CellPixelSize(ttyFD)
+	}
+	animOpts.CellPixelW = cellW
+	animOpts.CellPixelH = cellH
+
+	if mode == renderer.ModeSixel {
+		// Sixel renders in 6px vertical bands; floor height below rows*cellH so
+		// the final band never touches or scrolls past the bottom row.
+		animOpts.PixelHeightBand = 6
+		animOpts.PixelHeightMargin = 1
+		if !exact {
+			// When TIOCGWINSZ pixel size is unavailable (e.g. WSL2 ConPTY 0x0),
+			// cap pixel height conservatively for small-font terminals (~12px/row).
+			animOpts.MaxPixelHPerRow = 12
+		}
+	}
+	return animOpts
+}
+
+func loadAnimations(opts Options, mode renderer.Mode, ttyFD uintptr, hasTTY bool, termHeight int, warnOut io.Writer) (Animations, error) {
+	animOpts := ConfigureAnimationOptions(opts.HeightRows, mode, ttyFD, hasTTY, termHeight)
+	preOpts := renderer.PrebakeOptions{Mode: mode}
+
+	running, err := loadStateAnimation(opts.RunningGIFPath, state.Running, animOpts, preOpts, warnOut)
 	if err != nil {
 		return Animations{}, err
 	}
-	longRunning, err := loadStateAnimation(opts.LongRunningGIFPath, state.LongRunning, animOpts, warnOut)
+	longRunning, err := loadStateAnimation(opts.LongRunningGIFPath, state.LongRunning, animOpts, preOpts, warnOut)
 	if err != nil {
 		return Animations{}, err
 	}
-	success, err := loadStateAnimation(opts.SuccessGIFPath, state.Success, animOpts, warnOut)
+	success, err := loadStateAnimation(opts.SuccessGIFPath, state.Success, animOpts, preOpts, warnOut)
 	if err != nil {
 		return Animations{}, err
 	}
-	failure, err := loadStateAnimation(opts.FailureGIFPath, state.Failure, animOpts, warnOut)
+	failure, err := loadStateAnimation(opts.FailureGIFPath, state.Failure, animOpts, preOpts, warnOut)
 	if err != nil {
 		return Animations{}, err
 	}
@@ -131,11 +168,11 @@ func loadAnimations(opts Options, termHeight int, warnOut io.Writer) (Animations
 	}, nil
 }
 
-func loadStateAnimation(customPath string, st state.State, animOpts animation.Options, warnOut io.Writer) (*renderer.PrebakedAnimation, error) {
+func loadStateAnimation(customPath string, st state.State, animOpts animation.Options, preOpts renderer.PrebakeOptions, warnOut io.Writer) (*renderer.PrebakedAnimation, error) {
 	if customPath != "" {
 		seq, err := animation.DecodeFile(customPath, animOpts)
 		if err == nil {
-			if pre, perr := renderer.Prebake(seq); perr == nil {
+			if pre, perr := renderer.PrebakeWithOptions(seq, preOpts); perr == nil {
 				return pre, nil
 			} else {
 				err = perr
@@ -150,5 +187,5 @@ func loadStateAnimation(customPath string, st state.State, animOpts animation.Op
 	if err != nil {
 		return nil, err
 	}
-	return renderer.Prebake(seq)
+	return renderer.PrebakeWithOptions(seq, preOpts)
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/138nono/anim-runner/internal/renderer"
 	"github.com/138nono/anim-runner/internal/state"
 )
 
@@ -13,6 +14,7 @@ import (
 type Resolved struct {
 	Matched        bool
 	Passthrough    bool
+	Renderer       renderer.Mode
 	Height         int
 	Timing         state.Timing
 	RunningGIF     string
@@ -28,7 +30,13 @@ func (c *Config) Resolve(command string, args []string) Resolved {
 		c = DefaultConfig()
 	}
 
+	defRenderer, err := renderer.ParseMode(c.Default.Renderer)
+	if err != nil {
+		defRenderer = renderer.ModeAuto
+	}
+
 	res := Resolved{
+		Renderer:       defRenderer,
 		Height:         c.Default.Height,
 		Timing:         c.defaultTiming(),
 		RunningGIF:     c.resolvePath(c.Default.RunningGIF),
@@ -106,6 +114,11 @@ func (c *Config) HookCommandNames() []string {
 func (c *Config) applyRule(res *Resolved, rule CommandRule) {
 	if rule.Passthrough {
 		res.Passthrough = true
+	}
+	if strings.TrimSpace(rule.Renderer) != "" {
+		if m, err := renderer.ParseMode(rule.Renderer); err == nil {
+			res.Renderer = m
+		}
 	}
 	if rule.Height > 0 {
 		res.Height = rule.Height

@@ -180,3 +180,61 @@ func TestMaxAnimationRows(t *testing.T) {
 		t.Errorf("MaxAnimationRows(0, 6) = %d, want fallback 6", got)
 	}
 }
+
+type countingWriter struct {
+	buf    bytes.Buffer
+	writes int
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	c.writes++
+	return c.buf.Write(p)
+}
+
+func TestFooterRegion_SingleWriteRenderAndCleanupSequence(t *testing.T) {
+	const cleanup = "\x1b_Ga=d,d=I,i=19991,q=2\x1b\\"
+
+	cw := &countingWriter{}
+	fr := NewFooterRegion(cw, 80)
+	fr.SetCleanupSequence(cleanup)
+	_ = fr.Start()
+	fr.RenderFooter([]string{"  F1"})
+
+	// Subsequent RenderFooter must clear + redraw in a single Write call without emitting cleanup.
+	beforeWrites := cw.writes
+	beforeLen := cw.buf.Len()
+	fr.RenderFooter([]string{"  F2"})
+	if cw.writes-beforeWrites != 1 {
+		t.Errorf("RenderFooter performed %d Writes, want 1 (atomic clear+draw)", cw.writes-beforeWrites)
+	}
+	if strings.Contains(cw.buf.String()[beforeLen:], cleanup) {
+		t.Errorf("RenderFooter should not emit cleanupSeq during live in-place replacement")
+	}
+
+	// WriteOutput clearing active footer must emit cleanupSeq so burst logs have no stale image.
+	beforeLen = cw.buf.Len()
+	_ = fr.WriteOutput([]byte("burst log\n"))
+	if !strings.Contains(cw.buf.String()[beforeLen:], cleanup) {
+		t.Errorf("WriteOutput did not emit cleanupSeq when clearing active footer")
+	}
+
+	// Finish with text-only fallback must still emit cleanupSeq.
+	beforeLen = cw.buf.Len()
+	fr.Finish([]string{"Success (narrow)"})
+	if !strings.Contains(cw.buf.String()[beforeLen:], cleanup) {
+		t.Errorf("Finish did not emit cleanupSeq")
+	}
+
+	// Restore on interrupted footer must emit cleanupSeq + cursor restore.
+	var rbuf bytes.Buffer
+	fr2 := NewFooterRegion(&rbuf, 80)
+	fr2.SetCleanupSequence(cleanup)
+	_ = fr2.Start()
+	fr2.RenderFooter([]string{"  LIVE"})
+	beforeLen = rbuf.Len()
+	fr2.Restore()
+	restored := rbuf.String()[beforeLen:]
+	if !strings.Contains(restored, cleanup) || !strings.Contains(restored, ShowCursor) {
+		t.Errorf("Restore did not emit cleanupSeq and ShowCursor: %q", restored)
+	}
+}
