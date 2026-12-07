@@ -29,10 +29,11 @@ failure_gif = ""
 name = "go"
 subcommands = ["build", "test", "vet"]
 
-# 特定サブコマンドだけ別GIF・高さ・長時間閾値に上書きする例
+# 特定サブコマンドだけ別レンダラー・GIF・高さ・長時間閾値に上書きする例
 # [[commands]]
 # name = "go"
 # subcommands = ["test"]
+# renderer = "sixel"
 # height = 8
 # long_running_after_ms = 3000
 # running_gif = "~/.config/anim-runner/gifs/test_running.gif"
