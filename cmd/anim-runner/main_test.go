@@ -46,13 +46,18 @@ func TestParseCLI(t *testing.T) {
 	})
 
 	t.Run("version flag prints version", func(t *testing.T) {
+		origCommit, origDate := commit, date
+		t.Cleanup(func() { commit, date = origCommit, origDate })
+		commit, date = "", ""
+
 		var stdout, stderr bytes.Buffer
 		code := runMain([]string{"--version"}, &stdout, &stderr)
 		if code != 0 {
 			t.Fatalf("exit code = %d, want 0", code)
 		}
-		if !strings.Contains(stdout.String(), "anim-runner") {
-			t.Errorf("version output = %q", stdout.String())
+		want := "anim-runner " + version
+		if got := strings.TrimSpace(stdout.String()); got != want {
+			t.Errorf("version output = %q, want %q", got, want)
 		}
 	})
 
