@@ -130,7 +130,7 @@ $ go test -v ./...
 | **設定配置規約** | XDG Base Directory 準拠 | デフォルトパスは `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_HOME` 優先）。 |
 | **静的解析 / Linter** | `golangci-lint` | GitHub Actions で PR / Push 時に自動チェックを実行。 |
 | **ビルド・リリース** | GoReleaser + GitHub Actions | タグPushをトリガーにクロスコンパイル（Linux / macOS / Windows）とリリース作成を自動化。 |
-| **インストール導線** | `go install` / GitHub Releases | `go install github.com/<user>/anim-runner/cmd/anim-runner@latest` で即時導入可能にする。 |
+| **インストール導線** | `go install` / GitHub Releases | `go install github.com/138nono/anim-runner/cmd/anim-runner@latest` で即時導入可能にする。 |
 
 ### 7.2 採用ライブラリとライセンス一覧
 
@@ -146,7 +146,7 @@ TUIフレームワークは使用せず、ANSIエスケープシーケンスの�
 | **TTY判定・画面幅取得** | `golang.org/x/term` | 準標準 | BSD-3-Clause | パイプ・裏実行時の自動バイパス判定（`IsTerminal`）と端末サイズ取得。 |
 | **端末ピクセルサイズ取得** | `golang.org/x/sys/unix` | 準標準 | BSD-3-Clause | Unix `TIOCGWINSZ` による 1 セルあたりピクセル寸法取得（Sixel / Kitty 描画用）。 |
 | **文字幅計算** | `github.com/mattn/go-runewidth` | 外部 | MIT | 日本語や絵文字を含むステータステキストの表示セル幅計算（描画崩れ防止）。 |
-| **TOMLパーサー** | `github.com/BurntSushi/toml` | 外部 | MIT | `config.toml` の読み込みと構造体マッピング（設定機能実装時に導入）。 |
+| **TOMLパーサー** | `github.com/BurntSushi/toml` | 外部 | MIT | `config.toml` の読み込みと構造体マッピング。 |
 
 ### 7.3 OSS公開・ライセンス管理方針
 
@@ -169,7 +169,9 @@ anim-runner/
 ├── cmd/
 │   └── anim-runner/
 │       ├── main.go               # エントリポイント、標準flag解析、モード分岐、ExitCode返却
-│       └── preview.go            # `anim-runner preview` サブコマンド
+│       ├── preview.go            # `anim-runner preview` サブコマンド
+│       ├── signal_unix.go        # Unix 向けシグナル再送出・プレビュー端末監視
+│       └── signal_other.go       # 非 Unix 向けスタブ実装
 ├── assets/
 │   ├── embed.go                  # //go:embed によるデフォルトGIFのバイナリ同梱
 │   ├── default_running.gif       # デフォルトGIF（実行中）
@@ -187,6 +189,7 @@ anim-runner/
 ├── docs/
 │   ├── architecture/
 │   │   └── specification.md
+│   ├── config.example.toml
 │   └── development.md
 ├── .github/workflows/
 │   ├── ci.yml

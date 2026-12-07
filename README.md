@@ -3,7 +3,7 @@
 `anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI アプリケーションです。  
 子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化することを目指します。
 
-> **現在のステータス**: Phase 6 完了（単発実行・透過シェルフック `init bash/zsh`・`config.toml`・`long_running`・ログキーワード検知 `log_rules`・`preview`・マルチレンダラー `halfblock`/`sixel`/`kitty`・GoReleaser リリース基盤）
+> **現在のステータス**: `v0.3.0` リリース済み（Phase 6 完了：単発実行・透過シェルフック `init bash/zsh`・`config.toml`・`long_running`・ログキーワード検知 `log_rules`・`preview`・マルチレンダラー `halfblock`/`sixel`/`kitty`・GoReleaser リリース基盤）
 
 ## インストール
 
@@ -53,8 +53,12 @@ make build
 # Sixel（Windows Terminal v1.22+ 等）や Kitty プロトコルでの高精細描画を指定
 ./bin/anim-runner --renderer sixel -- go test -v ./...
 
-# アニメーションを無効化して素通し実行
+# 設定ファイルを明示指定して実行（各ステート GIF 個別指定: --running-gif / --long-running-gif / --success-gif / --failure-gif）
+./bin/anim-runner --config ~/.config/anim-runner/config.toml -- go test ./...
+
+# アニメーションを無効化して素通し実行 / バージョン確認
 ./bin/anim-runner --no-anim -- ls -la
+./bin/anim-runner --version
 ```
 
 ### 2. アニメーションのプレビュー（`preview`）
@@ -144,8 +148,10 @@ anim-runner/
 │   └── default_failure.gif         # オリジナルドット絵 GIF（失敗時）
 ├── cmd/
 │   └── anim-runner/
-│       ├── main.go                 # CLI エントリポイント（単発実行 / init bash|zsh / --hook）
-│       └── preview.go              # `anim-runner preview` サブコマンド
+│       ├── main.go                 # CLI エントリポイント（単発実行 / init bash|zsh / --hook / --version）
+│       ├── preview.go              # `anim-runner preview` サブコマンド
+│       ├── signal_unix.go          # Unix 向けシグナル再送出・プレビュー端末監視
+│       └── signal_other.go         # 非 Unix 向けスタブ実装
 ├── internal/
 │   ├── animation/                  # GIF デコード・Disposal 合成・リサイズ
 │   ├── config/                     # XDG 準拠 config.toml ロード・コマンド/サブコマンドマッチング
