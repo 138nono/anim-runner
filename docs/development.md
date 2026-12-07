@@ -123,7 +123,7 @@ Antigravity と `pi`（ローカル LLM）の両方で同じ WSL2 リポジト�
 3. **同時編集の競合を避ける**
    - Antigravity と `pi` で同時に同一ファイルを書き換えないようにし、変更の区切りごとに `git status` / `git diff` と `make check` で状態を確認します。
 4. **タスク完了時の検証・コミット・Push は AI に委任する**
-   - `AGENTS.md` に従い、AI ツールはタスク完了時に `make check` 等の検証を通過させたうえで、小さくレビュー可能な単位で `git commit` および `git push` まで実行します。
+   - `AGENTS.md` に従い、AI ツールはタスク完了時に `make check` 等の検証を通過させたうえで、小さくレビュー可能な単位で `git commit` および `git push`（PR が必要な場合は PR 作成まで。ユーザーからの明示指示なしにセルフマージしない）を実行します。
 
 ---
 
@@ -131,9 +131,10 @@ Antigravity と `pi`（ローカル LLM）の両方で同じ WSL2 リポジト�
 
 ### 初期設定・規約
 - デフォルトブランチは `main` です。
-- ブランチ運用は **軽量 GitHub Flow** を採用しています：
-  - 小さな変更（ドキュメント修正・typo 等）は `main` へ直接コミット＆Push。
-  - 中〜大きな変更（機能追加・大きめの改修）は `feat/...` / `fix/...` ブランチを切って Push し、GitHub PR 上で CI とレビューを確認してから `main` へマージします。
+- ブランチ運用は **軽量 GitHub Flow（GitHub Issue は PR 必須）** を採用しています：
+  - **GitHub Issue に紐づく作業は、変更規模・内容（ドキュメント修正や軽微な修正を含む）に関わらず必ずトピックブランチを作成し、GitHub PR 上で CI とレビューを確認してから `main` へマージします**（`main` への直接コミットやレビュー前の手動クローズは行いません）。
+  - Issue に紐づかないアドホックな小さな変更（typo・軽微なドキュメント修正等）は `main` へ直接コミット＆Push して構いません。
+  - Issue 外であっても中〜大きな変更（機能追加・大きめの改修）は `feat/...` / `fix/...` ブランチを切って Push し、GitHub PR 上で CI とレビューを確認してから `main` へマージします。
 - 改行コードは `.gitattributes`（`* text=auto eol=lf`）により LF に統一しています。
 - 変更は小さくレビュー可能な単位に分け、コミット前に必ず `make check` を通してください。
 
@@ -197,10 +198,10 @@ PR 作成前・Push 前にローカルで `make check`、`make test-race`、`mak
 `.goreleaser.yaml` と `.github/workflows/release.yml` により、`v*` タグの Push をトリガーに GitHub Releases が自動作成されます。
 
 1. `main` ブランチで `make check`・`make test-race`・`make build-cross` が通ることを確認する。
-2. 必要に応じて `cmd/anim-runner/main.go` のデフォルト `version` 定数と `THIRD_PARTY_NOTICES`（依存ライブラリ更新時）を最新化する。
-3. セマンティックバージョンの注釈付きタグを作成して Push する：
+2. タグ作成前に `cmd/anim-runner/main.go` のデフォルト `version` 変数（`-ldflags -X` 注入対象のため `var`）をリリースバージョンへ更新してコミットする。依存ライブラリを更新した場合は `THIRD_PARTY_NOTICES` も最新化する。
+3. セマンティックバージョンの注釈付きタグを作成して Push する（例：`vX.Y.Z` を対象バージョンに置換）：
    ```bash
-   git tag -a v0.3.0 -m "Release v0.3.0"
-   git push origin v0.3.0
+   git tag -a vX.Y.Z -m "Release vX.Y.Z"
+   git push origin vX.Y.Z
    ```
 4. GitHub Actions の `Release` ワークフローが `go test -race ./...` を通過したあと、6 ターゲットのアーカイブ（`LICENSE` / `README.md` / `THIRD_PARTY_NOTICES` / `docs/config.example.toml` 同梱）と `checksums.txt` を公開します。
