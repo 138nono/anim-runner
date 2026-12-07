@@ -20,7 +20,7 @@ import (
 
 // Build metadata injected via `-ldflags "-X main.version=... -X main.commit=... -X main.date=..."`.
 var (
-	version = "0.2.0"
+	version = "0.3.0"
 	commit  = ""
 	date    = ""
 )
