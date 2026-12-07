@@ -3,7 +3,7 @@
 `anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI アプリケーションです。  
 子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化することを目指します。
 
-> **現在のステータス**: `v0.3.0` リリース済み（Phase 6 完了：単発実行・透過シェルフック `init bash/zsh`・`config.toml`・`long_running`・ログキーワード検知 `log_rules`・`preview`・マルチレンダラー `halfblock`/`sixel`/`kitty`・GoReleaser リリース基盤）
+> **現在のステータス**: `v0.3.1` リリース済み（Phase 6 完了：単発実行・透過シェルフック `init bash/zsh`・`config.toml`・`long_running`・ログキーワード検知 `log_rules`・`preview`・マルチレンダラー `halfblock`/`sixel`/`kitty`・GoReleaser リリース基盤）
 
 ## インストール
 
