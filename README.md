@@ -5,7 +5,7 @@
 
 ## 主な特徴
 
-- **透過的な実行**: PTY 経由で出力と終了コードをそのまま維持。非 TTY・パイプ・リダイレクト・対話型コマンドでは自動的に素通し（Passthrough Mode）へフォールバックします。
+- **透過的な実行**: PTY 経由で出力と終了コードをそのまま維持。非 TTY・パイプ・リダイレクト・CI 環境や代表的な対話型コマンド（`vim` / `ssh` / `less` 等）では自動的に素通し（Passthrough Mode）へフォールバックします。
 - **同梱 GIF & カスタム GIF 対応**: オリジナルのドット絵 GIF（`running` / `long_running` / `success` / `failure` の 4 ステート）をバイナリに同梱。設定ファイルやフラグで手元の GIF へ差し替え可能です。
 - **マルチレンダラー**: TrueColor ハーフブロック（`halfblock`）、Sixel（`sixel`）、Kitty グラフィックスプロトコル（`kitty`）に対応し、デフォルトの `auto` で自動判定します。
 - **透過シェルフック**: `bash` / `zsh` 向けのフックを生成し、普段どおり `go test` や `docker build` を叩くだけで自動適用できます。
@@ -28,7 +28,7 @@
 go install github.com/138nono/anim-runner/cmd/anim-runner@latest
 ```
 
-※ `$(go env GOPATH)/bin` に `PATH` が通っていることを確認してください。
+※ Go `1.27.4` 以降が必要です。また、`$(go env GOPATH)/bin`（`GOBIN` 設定時は `$(go env GOBIN)`）に `PATH` が通っていることを確認してください。
 
 ### GitHub Releases からバイナリを取得
 
@@ -49,6 +49,7 @@ anim-runner --height 8 --long-running-after 3s --running-gif ./my.gif -- make te
 anim-runner --renderer sixel -- go test -v ./...
 
 # 完了時・長時間実行時のオプトイン端末通知を有効化
+# （通知プロトコル指定フラグ: --notify-protocol auto|bell|osc9|osc99|off）
 anim-runner --notify --notify-min-duration 10s --notify-on-long-running -- go test ./...
 
 # 設定ファイルを明示指定して実行
@@ -89,17 +90,20 @@ eval "$(anim-runner init bash)"
 eval "$(anim-runner init zsh)"
 ```
 
-ローカルビルドしたバイナリで試す場合は `--bin` で絶対パスを指定できます。
+ローカルビルドしたバイナリで試す場合は `--bin` で絶対パスを指定できます（`--config` で設定ファイルパスも固定可能です）。
 
 ```bash
 eval "$(./bin/anim-runner init bash --bin "$PWD/bin/anim-runner")"
 ```
 
+※ デフォルトのフック対象は `go`（`build` / `test` / `vet`）と `docker`（`build`）です。`config.toml` の `[[commands]]` に新しいコマンド名を追加した場合は、シェルを再読み込み（`eval "$(anim-runner init ...)"` を再実行）してください。  
+※ Managed Mode では標準入力を子プロセスへ転送しないため、入力待ちを伴うコマンド・サブコマンドは `passthrough_commands` / `passthrough = true` に登録するか、`ANIM_RUNNER_DISABLE=1 <command>`（または単発実行の `--no-anim`）で素通し実行してください。
+
 ### 4. 設定ファイル（`config.toml`）・ログ検知・オプトイン通知
 
 XDG Base Directory 準拠で `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_HOME` があれば優先）を読み込みます。設定ファイルがなくてもデフォルト設定と同梱 GIF でそのまま動作します。
 
-- **コマンド別設定（`[[commands]]`）**: コマンド・サブコマンドごとにレンダラー、GIF、高さ、長時間閾値、パススルー設定を上書きできます。
+- **コマンド別設定（`[[commands]]`）**: コマンド・サブコマンドごとにレンダラー、GIF、高さ、長時間閾値、通知設定、パススルー設定を上書きできます。
 - **ログキーワード検知（`[[log_rules]]` / `[[commands.log_rules]]`）**: ログ出力（ANSI カラー除去後）に部分文字列や正規表現が一致した瞬間に、アニメーション・ラベルを動的に切り替えられます。
 - **オプトイン端末通知**: `notify = true`、`notify_protocol = "auto"|"bell"|"osc9"|"osc99"|"off"`、`notify_min_duration_ms`、`notify_on_long_running = true` およびルール単位の `notify = true` で通知を設定できます（デフォルト OFF。Windows Terminal や tmux / VS Code 統合端末などの不明・非対応環境では `auto` が安全な `bell` へフォールバックし、Passthrough Mode では一切通知しません）。
 
