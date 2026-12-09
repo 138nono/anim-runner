@@ -104,6 +104,21 @@ func (f *FooterRegion) SetCleanupSequence(seq string) {
 	f.mu.Unlock()
 }
 
+// WriteNotification writes a terminal notification escape sequence (such as BEL
+// or OSC 9/99) atomically while serialized against footer and log output writes.
+func (f *FooterRegion) WriteNotification(seq string) {
+	if seq == "" {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.renderDisabled {
+		return
+	}
+	_, _ = io.WriteString(f.out, seq)
+}
+
 // Width returns the currently configured terminal width.
 func (f *FooterRegion) Width() int {
 	f.mu.Lock()

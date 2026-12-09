@@ -53,6 +53,9 @@ make build
 # Sixel（Windows Terminal v1.22+ 等）や Kitty プロトコルでの高精細描画を指定
 ./bin/anim-runner --renderer sixel -- go test -v ./...
 
+# 完了時・長時間実行時のオプトイン端末通知（ベル / OSC 9 / OSC 99）を有効化
+./bin/anim-runner --notify --notify-min-duration 10s --notify-on-long-running -- go test ./...
+
 # 設定ファイルを明示指定して実行（各ステート GIF 個別指定: --running-gif / --long-running-gif / --success-gif / --failure-gif）
 ./bin/anim-runner --config ~/.config/anim-runner/config.toml -- go test ./...
 
@@ -93,9 +96,10 @@ eval "$(./bin/anim-runner init bash --bin "$PWD/bin/anim-runner")"
 go test -v ./...
 ```
 
-### 4. 設定ファイル（`config.toml`）とログキーワード検知
+### 4. 設定ファイル（`config.toml`）・ログキーワード検知・オプトイン通知
 XDG Base Directory 準拠で `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_HOME` があれば優先）を読み込みます。未配置でもデフォルト設定とバイナリ同梱 GIF でそのまま動作します。  
-`[[log_rules]]`（またはコマンド別の `[[commands.log_rules]]`）を定義すると、実行中のログ出力（ANSI カラー除去後）から部分文字列や正規表現に一致した瞬間にアニメーション・ラベルを動的に切り替えられます。設定の雛形は [`docs/config.example.toml`](docs/config.example.toml) を参照してください。
+`[[log_rules]]`（またはコマンド別の `[[commands.log_rules]]`）を定義すると、実行中のログ出力（ANSI カラー除去後）から部分文字列や正規表現に一致した瞬間にアニメーション・ラベルを動的に切り替えられます。  
+また、`notify = true`・`notify_protocol = "auto"|"bell"|"osc9"|"osc99"|"off"`・`notify_min_duration_ms`・`notify_on_long_running = true` およびルール単位の `notify = true` により、完了時・長時間実行到達時・ログ検知時のオプトイン端末通知も設定できます（デフォルト OFF。Windows Terminal や tmux / VS Code 統合端末などの不明・非対応環境では `auto` が安全な `bell` へフォールバックし、Passthrough Mode では一切通知しません）。設定の雛形は [`docs/config.example.toml`](docs/config.example.toml) を参照してください。
 
 ## ビルド方法
 
@@ -159,7 +163,7 @@ anim-runner/
 │   ├── runner/                     # Managed Mode（PTY）と Passthrough Mode の実行・シグナル制御
 │   ├── shell/                      # bash / zsh 透過シェルフック生成
 │   ├── state/                      # 実行ステート・表示時間管理・ログキーワード検知（LogMatcher）
-│   └── terminal/                   # TTY 判定・下部固定描画領域（FooterRegion）・端末復旧ガード
+│   └── terminal/                   # TTY 判定・下部固定描画領域（FooterRegion）・オプトイン通知・端末復旧ガード
 ├── docs/
 │   ├── architecture/
 │   │   └── specification.md        # 要件定義・設計仕様書（v2.2）
