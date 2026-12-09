@@ -23,6 +23,7 @@ type TriggerRule struct {
 	Label      string
 	GIFPath    string
 	Priority   int
+	Notify     bool
 }
 
 // EffectiveLabel returns the display label for the rule, falling back to Name
@@ -65,6 +66,8 @@ type LogMatcher struct {
 	buf             []byte
 	activeIdx       int
 	currentPriority int
+	notified        map[int]bool
+	pendingNotifies []TriggerRule
 }
 
 // NewLogMatcher validates and compiles rules into a LogMatcher.
@@ -163,6 +166,24 @@ func (m *LogMatcher) Active() (int, TriggerRule, bool) {
 	return m.activeIdx, m.rules[m.activeIdx].rule, true
 }
 
+// DrainNotifications returns and clears any newly matched TriggerRules with
+// Notify enabled since the last drain. Each rule index is emitted at most once
+// for the lifetime of the LogMatcher.
+func (m *LogMatcher) DrainNotifications() []TriggerRule {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if len(m.pendingNotifies) == 0 {
+		return nil
+	}
+	out := m.pendingNotifies
+	m.pendingNotifies = nil
+	return out
+}
+
 func (m *LogMatcher) evalLineLocked(raw string) bool {
 	clean := StripANSI(raw)
 	if clean == "" {
@@ -172,9 +193,18 @@ func (m *LogMatcher) evalLineLocked(raw string) bool {
 	var lowerClean string
 	bestIdx := -1
 	bestPriority := 0
+	notifyQueued := false
 	for i := range m.rules {
 		if !m.rules[i].match(clean, &lowerClean) {
 			continue
+		}
+		if m.rules[i].rule.Notify && !m.notified[i] {
+			if m.notified == nil {
+				m.notified = make(map[int]bool)
+			}
+			m.notified[i] = true
+			m.pendingNotifies = append(m.pendingNotifies, m.rules[i].rule)
+			notifyQueued = true
 		}
 		p := m.rules[i].rule.Priority
 		if bestIdx < 0 || p > bestPriority {
@@ -183,13 +213,13 @@ func (m *LogMatcher) evalLineLocked(raw string) bool {
 		}
 	}
 	if bestIdx < 0 {
-		return false
+		return notifyQueued
 	}
 	if m.activeIdx >= 0 && bestPriority < m.currentPriority {
-		return false
+		return notifyQueued
 	}
 	if bestIdx == m.activeIdx {
-		return false
+		return notifyQueued
 	}
 	m.activeIdx = bestIdx
 	m.currentPriority = bestPriority

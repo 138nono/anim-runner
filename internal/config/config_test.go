@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/138nono/anim-runner/internal/renderer"
+	"github.com/138nono/anim-runner/internal/terminal"
 )
 
 func TestDefaultPath_XDGAndFallback(t *testing.T) {
@@ -339,5 +340,95 @@ subcommands = ["test"]
 	goTest3 := cfg3.Resolve("go", []string{"test"})
 	if len(goTest3.LogRules) != 1 || goTest3.LogRules[0].Label != "GoTest" || goTest3.LogRules[0].GIFPath != "/home/tester/gifs/go_test.gif" {
 		t.Errorf("go test 3rd-level override = %+v", goTest3.LogRules)
+	}
+}
+
+func TestParseAndResolve_Notifications(t *testing.T) {
+	// Default config must have notifications strictly opt-in (disabled).
+	def := DefaultConfig().Resolve("go", []string{"build"})
+	if def.Notify.Enabled {
+		t.Errorf("default Notify.Enabled = true, want false")
+	}
+	if def.Notify.Protocol != terminal.NotifyAuto {
+		t.Errorf("default Notify.Protocol = %q, want auto", def.Notify.Protocol)
+	}
+	if !def.Notify.OnComplete || def.Notify.OnLongRunning || def.Notify.MinDuration != 0 {
+		t.Errorf("unexpected default Notify settings: %+v", def.Notify)
+	}
+
+	raw := `
+[default]
+notify = true
+notify_protocol = "osc9"
+notify_on_complete = true
+notify_on_long_running = true
+notify_min_duration_ms = 10000
+
+[[log_rules]]
+name = "fail"
+pattern = "FAIL"
+notify = true
+
+[[commands]]
+name = "go"
+subcommands = ["test"]
+notify_protocol = "osc99"
+notify_min_duration_ms = 3000
+
+[[commands]]
+name = "go"
+subcommands = ["vet"]
+notify = false
+notify_on_long_running = false
+`
+	cfg, err := Parse([]byte(raw), "")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	makeRes := cfg.Resolve("make", nil)
+	if !makeRes.Notify.Enabled || makeRes.Notify.Protocol != terminal.NotifyOSC9 ||
+		!makeRes.Notify.OnComplete || !makeRes.Notify.OnLongRunning ||
+		makeRes.Notify.MinDuration != 10*time.Second {
+		t.Errorf("make inherited Notify = %+v", makeRes.Notify)
+	}
+	if len(makeRes.LogRules) != 1 || !makeRes.LogRules[0].Notify {
+		t.Errorf("make LogRules Notify not preserved: %+v", makeRes.LogRules)
+	}
+
+	goTest := cfg.Resolve("go", []string{"test"})
+	if !goTest.Notify.Enabled || goTest.Notify.Protocol != terminal.NotifyOSC99 || goTest.Notify.MinDuration != 3*time.Second {
+		t.Errorf("go test overridden Notify = %+v", goTest.Notify)
+	}
+
+	goVet := cfg.Resolve("go", []string{"vet"})
+	if goVet.Notify.Enabled || goVet.Notify.OnLongRunning || !goVet.Notify.CommandDisabled {
+		t.Errorf("go vet disabled Notify = %+v", goVet.Notify)
+	}
+
+	// Negative notify_min_duration_ms clamps to 0 and emits a Parse warning.
+	negCfg, err := Parse([]byte(`
+[default]
+notify_min_duration_ms = -500
+[[commands]]
+name = "go"
+notify_min_duration_ms = -100
+`), "")
+	if err != nil {
+		t.Fatalf("Parse(negative notify_min_duration_ms) error = %v", err)
+	}
+	if len(negCfg.Warnings) != 2 {
+		t.Errorf("expected 2 warnings for negative notify_min_duration_ms, got %v", negCfg.Warnings)
+	}
+	if got := negCfg.Resolve("go", nil).Notify.MinDuration; got != 0 {
+		t.Errorf("clamped MinDuration = %v, want 0", got)
+	}
+
+	// Invalid notify_protocol must return a Parse error.
+	if _, err := Parse([]byte("[default]\nnotify_protocol = \"bogus\"\n"), ""); err == nil {
+		t.Fatal("expected error for invalid default.notify_protocol")
+	}
+	if _, err := Parse([]byte("[[commands]]\nname = \"go\"\nnotify_protocol = \"bogus\"\n"), ""); err == nil {
+		t.Fatal("expected error for invalid commands[0].notify_protocol")
 	}
 }

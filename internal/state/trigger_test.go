@@ -196,3 +196,45 @@ func TestLogMatcher_FlushUTF8SplitRegexIgnoreCaseAndEffectiveLabel(t *testing.T)
 		t.Fatalf("active = %q, want re_err", rule.Name)
 	}
 }
+
+func TestLogMatcher_DrainNotificationsPreservesSameChunkOverrides(t *testing.T) {
+	m, err := NewLogMatcher([]TriggerRule{
+		{Name: "warn_notify", Pattern: "WARN", Label: "Warn", Priority: 10, Notify: true},
+		{Name: "crit_silent", Pattern: "CRIT", Label: "Crit", Priority: 20, Notify: false},
+		{Name: "late_notify", Pattern: "LATE", Label: "Late", Priority: 5, Notify: true},
+	})
+	if err != nil {
+		t.Fatalf("NewLogMatcher() error = %v", err)
+	}
+
+	// Same chunk hits priority 10 (notify=true) then priority 20 (notify=false).
+	// Active() ends on crit_silent, but DrainNotifications() must still return warn_notify.
+	if !m.Feed([]byte("WARN first\nCRIT second\nWARN again\n")) {
+		t.Fatalf("Feed() = false, want true")
+	}
+	_, active, ok := m.Active()
+	if !ok || active.Name != "crit_silent" {
+		t.Fatalf("Active() = (%v, %+v), want crit_silent", ok, active)
+	}
+	got := m.DrainNotifications()
+	if len(got) != 1 || got[0].Name != "warn_notify" {
+		t.Fatalf("DrainNotifications() = %+v, want [warn_notify]", got)
+	}
+	if again := m.DrainNotifications(); len(again) != 0 {
+		t.Fatalf("second DrainNotifications() = %+v, want empty", again)
+	}
+
+	// Even while a higher-priority rule is active, a lower-priority rule with Notify=true
+	// should queue its notification once without overriding the active animation.
+	if !m.Feed([]byte("LATE event\n")) {
+		t.Fatalf("Feed(LATE) = false, want true because a notification was queued")
+	}
+	_, active, _ = m.Active()
+	if active.Name != "crit_silent" {
+		t.Errorf("Active() changed to %q, want crit_silent", active.Name)
+	}
+	gotLate := m.DrainNotifications()
+	if len(gotLate) != 1 || gotLate[0].Name != "late_notify" {
+		t.Fatalf("DrainNotifications(late) = %+v, want [late_notify]", gotLate)
+	}
+}

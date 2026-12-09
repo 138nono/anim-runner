@@ -57,12 +57,16 @@ status: 全バックログ実装済み（Phase 6）
 * **事前コンパイル**: 子プロセスのCPU負荷を奪わないよう、起動時に全フレームを対象プロトコルのエスケープ文字列へ変換（プリベイク）してメモリに保持する。
 * **付帯情報**: アニメーションの横（または下）に現在のステートに応じたステータステキストを表示する。
 
-### 3.3 発火タイミングと完了時の画面処理
+### 3.3 発火タイミングと完了時の画面処理・オプトイン通知
 * **即時発火＋最低表示時間の保証**:
   * 起動ディレイ閾値は設けず、実行と同時に描画を開始する。
   * 一瞬（数十ms）で終わる処理でも画面のチラつきを防ぎアニメーションを認識できるよう、`running` ステートの最低表示時間（例: 200ms〜300ms程度）および完了エフェクトの表示時間（例: 400ms〜500ms程度）を確保する。
 * **完了後の画面維持（履歴残し）**:
   * プロセス完了時、アニメーション領域を消去せず **`success` / `failure` の最終フレーム（静止画）とステータステキストを綺麗にターミナル上に残したまま** プロンプトへ復帰する。
+* **オプトイン通知（デフォルト OFF）**:
+  * `config.toml`（`notify` / `notify_protocol` / `notify_on_complete` / `notify_on_long_running` / `notify_min_duration_ms` / `log_rules[].notify`）または CLI フラグ（`--notify` / `--notify-protocol` / `--notify-min-duration` / `--notify-on-long-running`）により、`long_running` 到達時（`log_rules` ヒット中も独立発火）・特定 `log_rules` ヒット時・コマンド完了時に端末通知を送出できる（明示的な `--notify=false` またはコマンド別 `notify = false` は `log_rules` 通知も含めて抑止する）。
+  * プロトコルは `auto` / `bell`（`\a`） / `osc9`（iTerm2・WezTerm・Mintty・ConEmu 等） / `osc99`（Kitty・Ghostty・foot 等） / `off` に対応し、`auto` は環境変数から非ブロッキングに自動判定して Windows Terminal・マルチプレクサ（tmux/screen/zellij）・IDE 統合端末・不明端末では安全な `bell`（`TERM=dumb` では `off`）へフォールバックする（`osc9` / `osc99` は明示指定可能）。
+  * 非 TTY・Passthrough Mode および中断（`SIGINT`/`SIGTERM`）時は通知を一切送出せず、通知本文にはコマンド名（および安全な先頭サブコマンドのみ）を使用して引数全文の秘匿情報露出を防ぎつつ、OSC ペイロード内の制御文字をサニタイズして出力・ログ透過性を維持する。
 
 ---
 
@@ -182,7 +186,7 @@ anim-runner/
 │   ├── state/                    # ステート定義・表示時間管理・ログキーワード検知（LogMatcher）
 │   ├── animation/                # GIFデコード、Disposal合成、リサイズ
 │   ├── renderer/                 # マルチプロトコル（halfblock / sixel / kitty）プリベイク・ステータス合成
-│   ├── terminal/                 # TTY判定、端末サイズ取得、下部固定描画領域、端末復旧ガード
+│   ├── terminal/                 # TTY判定、端末サイズ取得、下部固定描画領域、オプトイン通知、端末復旧ガード
 │   ├── runner/                   # Managed Mode（PTY）と Passthrough Mode の実行・シグナル・ExitCode制御
 │   ├── config/                   # config.toml のロード、コマンド/サブコマンドマッチング
 │   └── shell/                    # `anim-runner init zsh/bash` シェルフック生成
