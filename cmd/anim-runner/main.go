@@ -338,6 +338,9 @@ func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.
 		notifyEnabled = cliCfg.notify
 	}
 	notifyOnComplete := notifyEnabled && resolved.Notify.OnComplete
+	if cliCfg.notifySet && cliCfg.notify {
+		notifyOnComplete = true
+	}
 	notifyOnLongRunning := notifyEnabled && resolved.Notify.OnLongRunning
 	if cliCfg.notifyOnLongRunningSet {
 		if cliCfg.notifySet && !cliCfg.notify {
@@ -352,6 +355,13 @@ func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.
 	}
 	if cliCfg.notifyProtocolSet {
 		notifyProtocol = cliCfg.notifyProtocol
+	}
+	// Explicit --notify=false or command-level notify=false suppresses all notifications
+	// including log_rules[].notify.
+	if (cliCfg.notifySet && !cliCfg.notify) || (!cliCfg.notifySet && !cliCfg.notifyOnLongRunningSet && resolved.Notify.CommandDisabled) {
+		notifyProtocol = terminal.NotifyOff
+		notifyOnComplete = false
+		notifyOnLongRunning = false
 	}
 	notifyMinDuration := resolved.Notify.MinDuration
 	if cliCfg.notifyMinDurationSet {

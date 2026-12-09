@@ -190,6 +190,9 @@ func Parse(data []byte, baseDir string) (*Config, error) {
 		}
 		cfg.Default.NotifyProtocol = string(proto)
 	}
+	if cfg.Default.NotifyMinDurationMS != nil && *cfg.Default.NotifyMinDurationMS < 0 {
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("default.notify_min_duration_ms is negative (%d); clamping to 0", *cfg.Default.NotifyMinDurationMS))
+	}
 	if err := validateLogRules("log_rules", cfg.LogRules); err != nil {
 		return nil, err
 	}
@@ -207,6 +210,9 @@ func Parse(data []byte, baseDir string) (*Config, error) {
 				return nil, fmt.Errorf("commands[%d].notify_protocol: %w", i, nerr)
 			}
 			cfg.Commands[i].NotifyProtocol = string(proto)
+		}
+		if cfg.Commands[i].NotifyMinDurationMS != nil && *cfg.Commands[i].NotifyMinDurationMS < 0 {
+			cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("commands[%d].notify_min_duration_ms is negative (%d); clamping to 0", i, *cfg.Commands[i].NotifyMinDurationMS))
 		}
 		if err := validateLogRules(fmt.Sprintf("commands[%d].log_rules", i), cfg.Commands[i].LogRules); err != nil {
 			return nil, err

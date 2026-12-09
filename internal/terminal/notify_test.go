@@ -85,10 +85,10 @@ func TestResolveNotifyMode(t *testing.T) {
 			want: NotifyOSC99,
 		},
 		{
-			name: "windows terminal resolves to osc9",
+			name: "windows terminal falls back safely to bell on auto",
 			mode: NotifyAuto,
 			vars: map[string]string{"WT_SESSION": "abc-123"},
-			want: NotifyOSC9,
+			want: NotifyBell,
 		},
 		{
 			name: "iterm2 resolves to osc9",
@@ -152,12 +152,14 @@ func TestFormatNotification(t *testing.T) {
 		t.Errorf("NotifyOSC99 = %q", osc99)
 	}
 
-	// Control characters (ESC, BEL, C1 ST, newlines) must be stripped/sanitized.
-	dirty := "hello\x1b[31m\x07\x9cworld\nline2\t!"
+	// Control characters (ESC, BEL, raw invalid byte, valid UTF-8 C1 CSI/ST, newlines) must be stripped/sanitized.
+	dirty := "hello\x1b[31m\x07\x9c\u009b\u009cworld\nline2\t!"
 	gotSanitized := FormatNotification(NotifyOSC99, dirty)
 	if strings.Contains(gotSanitized[6:len(gotSanitized)-2], "\x1b") ||
 		strings.Contains(gotSanitized, "\x07") ||
 		strings.Contains(gotSanitized, "\x9c") ||
+		strings.Contains(gotSanitized, "\u009b") ||
+		strings.Contains(gotSanitized, "\u009c") ||
 		strings.Contains(gotSanitized, "\n") {
 		t.Errorf("control characters leaked into OSC99 payload: %q", gotSanitized)
 	}
@@ -165,12 +167,20 @@ func TestFormatNotification(t *testing.T) {
 		t.Errorf("sanitized OSC99 = %q", gotSanitized)
 	}
 
-	// OSC 9 payloads starting with ConEmu subcommand prefixes must be prefixed.
-	if got := FormatNotification(NotifyOSC9, "4;1;50"); got != "\x1b]9;anim-runner: 4;1;50\x1b\\" {
-		t.Errorf("OSC9 subcommand guard failed: %q", got)
-	}
-	if got := FormatNotification(NotifyOSC9, "9;/tmp"); got != "\x1b]9;anim-runner: 9;/tmp\x1b\\" {
-		t.Errorf("OSC9 CWD guard failed: %q", got)
+	// OSC 9 payloads starting with ConEmu numeric subcommand prefixes (<digits>;) must be prefixed.
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{in: "1;100", want: "\x1b]9;anim-runner: 1;100\x1b\\"},
+		{in: "2;alert", want: "\x1b]9;anim-runner: 2;alert\x1b\\"},
+		{in: "4;1;50", want: "\x1b]9;anim-runner: 4;1;50\x1b\\"},
+		{in: "9;/tmp", want: "\x1b]9;anim-runner: 9;/tmp\x1b\\"},
+		{in: "12;reset", want: "\x1b]9;anim-runner: 12;reset\x1b\\"},
+	} {
+		if got := FormatNotification(NotifyOSC9, tc.in); got != tc.want {
+			t.Errorf("FormatNotification(NotifyOSC9, %q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 
 	// Long messages are clamped cleanly without breaking UTF-8.

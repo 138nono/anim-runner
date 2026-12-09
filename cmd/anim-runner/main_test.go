@@ -251,7 +251,7 @@ func TestMergeOptions_HookModeAndPrecedence(t *testing.T) {
 		t.Errorf("merged CLI notify overrides = %+v", opts7.Notify)
 	}
 
-	// Explicit --notify=false must disable config-enabled notifications.
+	// Explicit --notify=false must disable config-enabled notifications and log_rules notifications.
 	opts8 := mergeOptions(cliConfig{
 		command:   "go",
 		cmdArgs:   []string{"test"},
@@ -264,9 +264,45 @@ func TestMergeOptions_HookModeAndPrecedence(t *testing.T) {
 			OnComplete:    true,
 			OnLongRunning: true,
 		},
+		LogRules: []state.TriggerRule{{Name: "fail", Pattern: "FAIL", Notify: true}},
 	}, &bytes.Buffer{}, &bytes.Buffer{})
-	if opts8.Notify.OnComplete || opts8.Notify.OnLongRunning {
-		t.Errorf("explicit --notify=false should disable lifecycle notifications: %+v", opts8.Notify)
+	if opts8.Notify.OnComplete || opts8.Notify.OnLongRunning || opts8.Notify.Protocol != terminal.NotifyOff {
+		t.Errorf("explicit --notify=false should disable all notifications (Protocol=off): %+v", opts8.Notify)
+	}
+
+	// Explicit CLI --notify must enable completion notification even when config sets notify_on_complete=false.
+	opts8b := mergeOptions(cliConfig{
+		command:   "go",
+		cmdArgs:   []string{"test"},
+		notify:    true,
+		notifySet: true,
+	}, config.Resolved{
+		Notify: config.NotifySettings{
+			Enabled:         false,
+			CommandDisabled: true,
+			Protocol:        terminal.NotifyOSC99,
+			OnComplete:      false,
+		},
+	}, &bytes.Buffer{}, &bytes.Buffer{})
+	if !opts8b.Notify.OnComplete || opts8b.Notify.Protocol != terminal.NotifyOSC99 {
+		t.Errorf("explicit CLI --notify must override notify_on_complete=false and CommandDisabled: %+v", opts8b.Notify)
+	}
+
+	// Command-level notify = false in config.toml suppresses all notifications (including log_rules).
+	opts8c := mergeOptions(cliConfig{
+		command: "go",
+		cmdArgs: []string{"vet"},
+	}, config.Resolved{
+		Notify: config.NotifySettings{
+			Enabled:         false,
+			CommandDisabled: true,
+			Protocol:        terminal.NotifyOSC9,
+			OnComplete:      true,
+		},
+		LogRules: []state.TriggerRule{{Name: "fail", Pattern: "FAIL", Notify: true}},
+	}, &bytes.Buffer{}, &bytes.Buffer{})
+	if opts8c.Notify.Protocol != terminal.NotifyOff || opts8c.Notify.OnComplete || opts8c.Notify.OnLongRunning {
+		t.Errorf("command-level notify=false must suppress all notifications: %+v", opts8c.Notify)
 	}
 
 	// --notify-on-long-running alone enables only long_running notification.
