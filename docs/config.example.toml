@@ -23,6 +23,12 @@ running_gif = ""
 long_running_gif = ""
 success_gif = ""
 failure_gif = ""
+# オプトイン端末通知（デフォルトはすべて OFF）
+# notify = false
+# notify_protocol = "auto" # "auto" | "bell" | "osc9" | "osc99" | "off"
+# notify_on_complete = true
+# notify_on_long_running = false
+# notify_min_duration_ms = 0 # 例: 10000（10秒以上かかった完了時のみ通知）
 
 # 透過ラッパー（`eval "$(anim-runner init bash)"`）の対象コマンドとGIF割り当て
 [[commands]]
@@ -76,3 +82,4 @@ passthrough = true
 #   label = "Test Failed"
 #   priority = 20
 #   gif = "~/.config/anim-runner/gifs/damage.gif"
+#   notify = true # このルールにヒットした瞬間にも端末通知を送る（オプトイン）

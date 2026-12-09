@@ -31,6 +31,7 @@ type ManagedConfig struct {
 	Anims      Animations
 	LogRules   []state.TriggerRule
 	LogMatcher *state.LogMatcher
+	Notify     NotifyConfig
 }
 
 // RunManaged falls back transparently to Passthrough Mode on non-Unix platforms

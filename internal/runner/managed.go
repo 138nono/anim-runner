@@ -96,6 +96,7 @@ type ManagedConfig struct {
 	Anims      Animations
 	LogRules   []state.TriggerRule
 	LogMatcher *state.LogMatcher
+	Notify     NotifyConfig
 }
 
 // RunManaged executes the command inside a Linux PTY while rendering
@@ -254,16 +255,22 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 		}
 	}()
 
+	notifyProto := terminal.NotifyOff
+	if cfg.Notify.Protocol != terminal.NotifyOff && hasAnyNotifyTrigger(cfg.Notify, cfg.LogRules) {
+		notifyProto = terminal.ResolveNotifyMode(cfg.Notify.Protocol, nil)
+	}
+
 	// Running-state animation loop goroutine (transitions to log_rules or long_running).
 	stopRunning := make(chan struct{})
 	var animWG sync.WaitGroup
 	animWG.Add(1)
 	go func() {
 		defer animWG.Done()
-		runAnimationLoop(ctx, stopRunning, interruptCh, triggerCh, &childExited, logMatcher, footer, cfg.Anims, cmdLabel, startTime, cfg.Timing.LongRunningAfter)
+		runAnimationLoop(ctx, stopRunning, interruptCh, triggerCh, &childExited, logMatcher, footer, cfg.Anims, cmdLabel, startTime, cfg.Timing.LongRunningAfter, notifyProto, cfg.Notify.OnLongRunning)
 	}()
 
 	waitErr := cmd.Wait()
+	childElapsed := time.Since(startTime)
 	childExited.Store(true)
 	exitInfo := ExitInfoFromError(waitErr)
 
@@ -302,6 +309,12 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	finalLines := renderer.ComposeFinalLines(finalFrame, finalStatus, footer.Width())
 	footer.Finish(finalLines)
 
+	// Emit opt-in completion notification after final frame & cursor restoration.
+	if !interrupted.Load() && ctx.Err() == nil && cfg.Notify.OnComplete && notifyProto != terminal.NotifyOff && childElapsed >= cfg.Notify.MinDuration {
+		notifyMsg := "anim-runner: " + state.FormatStatus(finalState, cmdLabel, childElapsed, exitInfo.Code)
+		footer.WriteNotification(terminal.FormatNotification(notifyProto, notifyMsg))
+	}
+
 	// Shut down signal/resize/reader goroutines cleanly.
 	close(sigDone)
 	signal.Stop(sigCh)
@@ -326,12 +339,16 @@ func runAnimationLoop(
 	cmdLabel string,
 	startTime time.Time,
 	longRunningAfter time.Duration,
+	notifyProto terminal.NotifyMode,
+	notifyOnLongRunning bool,
 ) {
 	activeState := state.Running
 	activeAnim := anims.Running
 	activeTriggerIdx := -1
 	activeTriggerLabel := ""
 	frameIdx := 0
+	var notifiedRules map[int]bool
+	longRunningNotified := false
 
 	for {
 		elapsed := time.Since(startTime)
@@ -343,6 +360,14 @@ func runAnimationLoop(
 				activeTriggerLabel = rule.EffectiveLabel()
 				activeAnim = anims.triggerAt(idx)
 				frameIdx = 0
+				if rule.Notify && notifyProto != terminal.NotifyOff && !notifiedRules[idx] {
+					if notifiedRules == nil {
+						notifiedRules = make(map[int]bool)
+					}
+					notifiedRules[idx] = true
+					notifyMsg := "anim-runner: " + state.FormatStatusWithLabel(activeTriggerLabel, cmdLabel, elapsed)
+					footer.WriteNotification(terminal.FormatNotification(notifyProto, notifyMsg))
+				}
 			}
 		}
 
@@ -350,6 +375,11 @@ func runAnimationLoop(
 			activeState = state.LongRunning
 			activeAnim = anims.LongRunning
 			frameIdx = 0
+			if notifyOnLongRunning && notifyProto != terminal.NotifyOff && !longRunningNotified {
+				longRunningNotified = true
+				notifyMsg := "anim-runner: " + state.FormatStatus(state.LongRunning, cmdLabel, elapsed, 0)
+				footer.WriteNotification(terminal.FormatNotification(notifyProto, notifyMsg))
+			}
 		}
 
 		var frame renderer.PrebakedFrame

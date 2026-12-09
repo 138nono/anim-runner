@@ -12,6 +12,7 @@ import (
 	"github.com/138nono/anim-runner/internal/config"
 	"github.com/138nono/anim-runner/internal/renderer"
 	"github.com/138nono/anim-runner/internal/state"
+	"github.com/138nono/anim-runner/internal/terminal"
 )
 
 func TestParseCLI(t *testing.T) {
@@ -214,6 +215,75 @@ func TestMergeOptions_HookModeAndPrecedence(t *testing.T) {
 	}, &bytes.Buffer{}, &bytes.Buffer{})
 	if len(opts6.LogRules) != 1 || opts6.LogRules[0].Name != "warn" {
 		t.Errorf("mergeOptions did not forward LogRules: %+v", opts6.LogRules)
+	}
+
+	// Notification flags parsing & merge precedence.
+	var parseErrBuf bytes.Buffer
+	notifyCLI, err := parseCLI([]string{
+		"--notify",
+		"--notify-protocol", "osc99",
+		"--notify-min-duration", "15s",
+		"--notify-on-long-running",
+		"--", "go", "test",
+	}, &parseErrBuf)
+	if err != nil {
+		t.Fatalf("parseCLI(notify flags) error = %v", err)
+	}
+	if !notifyCLI.notify || !notifyCLI.notifySet ||
+		notifyCLI.notifyProtocol != terminal.NotifyOSC99 || !notifyCLI.notifyProtocolSet ||
+		notifyCLI.notifyMinDuration != 15*time.Second || !notifyCLI.notifyMinDurationSet ||
+		!notifyCLI.notifyOnLongRunning || !notifyCLI.notifyOnLongRunningSet {
+		t.Errorf("parsed notify CLI = %+v", notifyCLI)
+	}
+	if _, err := parseCLI([]string{"--notify-protocol", "bogus", "--", "echo"}, &parseErrBuf); err == nil {
+		t.Fatal("expected error for invalid --notify-protocol")
+	}
+
+	opts7 := mergeOptions(notifyCLI, config.Resolved{
+		Notify: config.NotifySettings{
+			Enabled:    false,
+			Protocol:   terminal.NotifyBell,
+			OnComplete: true,
+		},
+	}, &bytes.Buffer{}, &bytes.Buffer{})
+	if !opts7.Notify.OnComplete || !opts7.Notify.OnLongRunning ||
+		opts7.Notify.Protocol != terminal.NotifyOSC99 || opts7.Notify.MinDuration != 15*time.Second {
+		t.Errorf("merged CLI notify overrides = %+v", opts7.Notify)
+	}
+
+	// Explicit --notify=false must disable config-enabled notifications.
+	opts8 := mergeOptions(cliConfig{
+		command:   "go",
+		cmdArgs:   []string{"test"},
+		notify:    false,
+		notifySet: true,
+	}, config.Resolved{
+		Notify: config.NotifySettings{
+			Enabled:       true,
+			Protocol:      terminal.NotifyOSC9,
+			OnComplete:    true,
+			OnLongRunning: true,
+		},
+	}, &bytes.Buffer{}, &bytes.Buffer{})
+	if opts8.Notify.OnComplete || opts8.Notify.OnLongRunning {
+		t.Errorf("explicit --notify=false should disable lifecycle notifications: %+v", opts8.Notify)
+	}
+
+	// --notify-on-long-running alone enables only long_running notification.
+	opts9 := mergeOptions(cliConfig{
+		command:                "go",
+		cmdArgs:                []string{"test"},
+		notifyOnLongRunning:    true,
+		notifyOnLongRunningSet: true,
+	}, config.Resolved{
+		Notify: config.NotifySettings{
+			Enabled:    false,
+			Protocol:   terminal.NotifyAuto,
+			OnComplete: true,
+		},
+	}, &bytes.Buffer{}, &bytes.Buffer{})
+	if opts9.Notify.OnComplete || !opts9.Notify.OnLongRunning {
+		t.Errorf("--notify-on-long-running alone got %+v", opts9.Notify)
 	}
 }
 

@@ -478,3 +478,166 @@ func TestRunPassthroughResult_SignaledChildReportsSignal(t *testing.T) {
 		t.Errorf("Signal = %d, want SIGTERM (15)", res.Signal)
 	}
 }
+
+func TestRun_OptInNotifications(t *testing.T) {
+	t.Run("disabled by default emits no bell or OSC sequences", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), Options{
+			Command:         "sh",
+			Args:            []string{"-c", "echo quiet"},
+			ForceManaged:    true,
+			Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &stdout, Stderr: &stderr},
+		})
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		got := stdout.String()
+		if strings.Contains(got, "\a") || strings.Contains(got, "\x1b]9;") || strings.Contains(got, "\x1b]99;;") {
+			t.Errorf("default run must not emit notifications, got %q", got)
+		}
+	})
+
+	t.Run("completion notification respects MinDuration and protocol", func(t *testing.T) {
+		var shortOut, shortErr bytes.Buffer
+		code := Run(context.Background(), Options{
+			Command:      "sh",
+			Args:         []string{"-c", "echo fast"},
+			ForceManaged: true,
+			Notify: NotifyConfig{
+				Protocol:    terminal.NotifyOSC9,
+				OnComplete:  true,
+				MinDuration: 5 * time.Second,
+			},
+			Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &shortOut, Stderr: &shortErr},
+		})
+		if code != 0 {
+			t.Fatalf("short exit code = %d, want 0", code)
+		}
+		if strings.Contains(shortOut.String(), "\x1b]9;") {
+			t.Errorf("fast command below MinDuration must not emit completion notification")
+		}
+
+		var okOut, okErr bytes.Buffer
+		code = Run(context.Background(), Options{
+			Command:      "sh",
+			Args:         []string{"-c", "sleep 0.06; echo done"},
+			ForceManaged: true,
+			Notify: NotifyConfig{
+				Protocol:    terminal.NotifyOSC9,
+				OnComplete:  true,
+				MinDuration: 20 * time.Millisecond,
+			},
+			Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &okOut, Stderr: &okErr},
+		})
+		if code != 0 {
+			t.Fatalf("ok exit code = %d, want 0", code)
+		}
+		if !strings.Contains(okOut.String(), "\x1b]9;anim-runner: Success:") {
+			t.Errorf("expected OSC 9 completion notification, got %q", okOut.String())
+		}
+	})
+
+	t.Run("long_running notification emits once on transition via OSC 99", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), Options{
+			Command:      "sh",
+			Args:         []string{"-c", "sleep 0.18; echo finished"},
+			ForceManaged: true,
+			Notify: NotifyConfig{
+				Protocol:      terminal.NotifyOSC99,
+				OnLongRunning: true,
+			},
+			Timing: state.Timing{
+				MinRunning:       10 * time.Millisecond,
+				FinalDisplay:     10 * time.Millisecond,
+				LongRunningAfter: 40 * time.Millisecond,
+			},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &stdout, Stderr: &stderr},
+		})
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		got := stdout.String()
+		if cnt := strings.Count(got, "\x1b]99;;anim-runner: Still running:"); cnt != 1 {
+			t.Errorf("expected exactly 1 OSC 99 long_running notification, got %d", cnt)
+		}
+		if strings.Contains(got, "\x1b]99;;anim-runner: Success:") {
+			t.Errorf("unexpected completion notification when OnComplete=false")
+		}
+	})
+
+	t.Run("log_rules notify emits once per matching rule and respects NotifyOff", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), Options{
+			Command:      "sh",
+			Args:         []string{"-c", "echo FAIL_ONE; echo FAIL_TWO; sleep 0.08"},
+			ForceManaged: true,
+			LogRules: []state.TriggerRule{
+				{Name: "fail", Pattern: "FAIL_", Label: "Build Fail", Priority: 10, Notify: true},
+			},
+			Notify: NotifyConfig{
+				Protocol: terminal.NotifyOSC9,
+			},
+			Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &stdout, Stderr: &stderr},
+		})
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		if cnt := strings.Count(stdout.String(), "\x1b]9;anim-runner: Build Fail:"); cnt != 1 {
+			t.Errorf("expected exactly 1 OSC 9 log rule notification, got %d", cnt)
+		}
+
+		// Protocol = NotifyOff must suppress even log_rules with Notify: true.
+		var offOut, offErr bytes.Buffer
+		code = Run(context.Background(), Options{
+			Command:      "sh",
+			Args:         []string{"-c", "echo FAIL_ONE; sleep 0.05"},
+			ForceManaged: true,
+			LogRules: []state.TriggerRule{
+				{Name: "fail", Pattern: "FAIL_", Label: "Build Fail", Priority: 10, Notify: true},
+			},
+			Notify: NotifyConfig{
+				Protocol:   terminal.NotifyOff,
+				OnComplete: true,
+			},
+			Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &offOut, Stderr: &offErr},
+		})
+		if code != 0 {
+			t.Fatalf("off exit code = %d, want 0", code)
+		}
+		if strings.Contains(offOut.String(), "\a") || strings.Contains(offOut.String(), "\x1b]9;") || strings.Contains(offOut.String(), "\x1b]99;;") {
+			t.Errorf("NotifyOff must suppress all notifications")
+		}
+	})
+
+	t.Run("passthrough mode never emits notifications", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), Options{
+			Command:          "sh",
+			Args:             []string{"-c", "printf 'plain-out'"},
+			ForcePassthrough: true,
+			Notify: NotifyConfig{
+				Protocol:   terminal.NotifyBell,
+				OnComplete: true,
+			},
+			IO: PassthroughIO{Stdout: &stdout, Stderr: &stderr},
+		})
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		if stdout.String() != "plain-out" {
+			t.Errorf("passthrough stdout = %q, want exact %q", stdout.String(), "plain-out")
+		}
+	})
+}
