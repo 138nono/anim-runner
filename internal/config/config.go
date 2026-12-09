@@ -11,6 +11,7 @@ import (
 	"github.com/138nono/anim-runner/internal/animation"
 	"github.com/138nono/anim-runner/internal/renderer"
 	"github.com/138nono/anim-runner/internal/state"
+	"github.com/138nono/anim-runner/internal/terminal"
 	"github.com/BurntSushi/toml"
 )
 
@@ -35,34 +36,45 @@ type LogRule struct {
 	Label      string `toml:"label"`
 	GIF        string `toml:"gif"`
 	Priority   int    `toml:"priority"`
+	Notify     bool   `toml:"notify"`
 }
 
 // Defaults defines fallback animation and timing settings.
 type Defaults struct {
-	Renderer           string `toml:"renderer"`
-	Height             int    `toml:"height"`
-	MinRunningMS       *int   `toml:"min_running_ms"`
-	FinalDisplayMS     *int   `toml:"final_display_ms"`
-	LongRunningAfterMS *int   `toml:"long_running_after_ms"`
-	RunningGIF         string `toml:"running_gif"`
-	LongRunningGIF     string `toml:"long_running_gif"`
-	SuccessGIF         string `toml:"success_gif"`
-	FailureGIF         string `toml:"failure_gif"`
+	Renderer            string `toml:"renderer"`
+	Height              int    `toml:"height"`
+	MinRunningMS        *int   `toml:"min_running_ms"`
+	FinalDisplayMS      *int   `toml:"final_display_ms"`
+	LongRunningAfterMS  *int   `toml:"long_running_after_ms"`
+	RunningGIF          string `toml:"running_gif"`
+	LongRunningGIF      string `toml:"long_running_gif"`
+	SuccessGIF          string `toml:"success_gif"`
+	FailureGIF          string `toml:"failure_gif"`
+	Notify              *bool  `toml:"notify"`
+	NotifyProtocol      string `toml:"notify_protocol"`
+	NotifyOnComplete    *bool  `toml:"notify_on_complete"`
+	NotifyOnLongRunning *bool  `toml:"notify_on_long_running"`
+	NotifyMinDurationMS *int   `toml:"notify_min_duration_ms"`
 }
 
 // CommandRule binds a command (and optional subcommands) to specific GIFs or passthrough behavior.
 type CommandRule struct {
-	Name               string    `toml:"name"`
-	Subcommands        []string  `toml:"subcommands"`
-	Passthrough        bool      `toml:"passthrough"`
-	Renderer           string    `toml:"renderer"`
-	Height             int       `toml:"height"`
-	LongRunningAfterMS *int      `toml:"long_running_after_ms"`
-	RunningGIF         string    `toml:"running_gif"`
-	LongRunningGIF     string    `toml:"long_running_gif"`
-	SuccessGIF         string    `toml:"success_gif"`
-	FailureGIF         string    `toml:"failure_gif"`
-	LogRules           []LogRule `toml:"log_rules"`
+	Name                string    `toml:"name"`
+	Subcommands         []string  `toml:"subcommands"`
+	Passthrough         bool      `toml:"passthrough"`
+	Renderer            string    `toml:"renderer"`
+	Height              int       `toml:"height"`
+	LongRunningAfterMS  *int      `toml:"long_running_after_ms"`
+	RunningGIF          string    `toml:"running_gif"`
+	LongRunningGIF      string    `toml:"long_running_gif"`
+	SuccessGIF          string    `toml:"success_gif"`
+	FailureGIF          string    `toml:"failure_gif"`
+	LogRules            []LogRule `toml:"log_rules"`
+	Notify              *bool     `toml:"notify"`
+	NotifyProtocol      string    `toml:"notify_protocol"`
+	NotifyOnComplete    *bool     `toml:"notify_on_complete"`
+	NotifyOnLongRunning *bool     `toml:"notify_on_long_running"`
+	NotifyMinDurationMS *int      `toml:"notify_min_duration_ms"`
 }
 
 // DefaultPath returns the XDG Base Directory compliant config path:
@@ -100,6 +112,7 @@ func DefaultConfig() *Config {
 			MinRunningMS:       &minRun,
 			FinalDisplayMS:     &finalDisp,
 			LongRunningAfterMS: &longAfter,
+			NotifyProtocol:     string(terminal.NotifyAuto),
 		},
 		Commands: []CommandRule{
 			{
@@ -168,6 +181,15 @@ func Parse(data []byte, baseDir string) (*Config, error) {
 		}
 		cfg.Default.Renderer = string(mode)
 	}
+	if strings.TrimSpace(cfg.Default.NotifyProtocol) == "" {
+		cfg.Default.NotifyProtocol = string(terminal.NotifyAuto)
+	} else {
+		proto, nerr := terminal.ParseNotifyMode(cfg.Default.NotifyProtocol)
+		if nerr != nil {
+			return nil, fmt.Errorf("default.notify_protocol: %w", nerr)
+		}
+		cfg.Default.NotifyProtocol = string(proto)
+	}
 	if err := validateLogRules("log_rules", cfg.LogRules); err != nil {
 		return nil, err
 	}
@@ -178,6 +200,13 @@ func Parse(data []byte, baseDir string) (*Config, error) {
 				return nil, fmt.Errorf("commands[%d].renderer: %w", i, rerr)
 			}
 			cfg.Commands[i].Renderer = string(mode)
+		}
+		if strings.TrimSpace(cfg.Commands[i].NotifyProtocol) != "" {
+			proto, nerr := terminal.ParseNotifyMode(cfg.Commands[i].NotifyProtocol)
+			if nerr != nil {
+				return nil, fmt.Errorf("commands[%d].notify_protocol: %w", i, nerr)
+			}
+			cfg.Commands[i].NotifyProtocol = string(proto)
 		}
 		if err := validateLogRules(fmt.Sprintf("commands[%d].log_rules", i), cfg.Commands[i].LogRules); err != nil {
 			return nil, err
@@ -254,6 +283,7 @@ func validateLogRules(scope string, rules []LogRule) error {
 			Label:      r.Label,
 			GIFPath:    r.GIF,
 			Priority:   r.Priority,
+			Notify:     r.Notify,
 		})
 	}
 	if _, err := state.NewLogMatcher(triggers); err != nil {

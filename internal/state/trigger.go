@@ -23,6 +23,7 @@ type TriggerRule struct {
 	Label      string
 	GIFPath    string
 	Priority   int
+	Notify     bool
 }
 
 // EffectiveLabel returns the display label for the rule, falling back to Name

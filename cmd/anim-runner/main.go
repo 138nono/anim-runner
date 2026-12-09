@@ -16,6 +16,7 @@ import (
 	"github.com/138nono/anim-runner/internal/renderer"
 	"github.com/138nono/anim-runner/internal/runner"
 	"github.com/138nono/anim-runner/internal/shell"
+	"github.com/138nono/anim-runner/internal/terminal"
 )
 
 // Build metadata injected via `-ldflags "-X main.version=... -X main.commit=... -X main.date=..."`.
@@ -36,28 +37,37 @@ func formatVersion() string {
 }
 
 type cliConfig struct {
-	configPath          string
-	rendererMode        renderer.Mode
-	rendererSet         bool
-	runningGIF          string
-	longRunningGIF      string
-	longRunningAfter    time.Duration
-	longRunningAfterSet bool
-	successGIF          string
-	failureGIF          string
-	heightRows          int
-	heightSet           bool
-	noAnim              bool
-	hookMode            bool
-	showVersion         bool
-	command             string
-	cmdArgs             []string
+	configPath             string
+	rendererMode           renderer.Mode
+	rendererSet            bool
+	runningGIF             string
+	longRunningGIF         string
+	longRunningAfter       time.Duration
+	longRunningAfterSet    bool
+	successGIF             string
+	failureGIF             string
+	heightRows             int
+	heightSet              bool
+	notify                 bool
+	notifySet              bool
+	notifyProtocol         terminal.NotifyMode
+	notifyProtocolSet      bool
+	notifyMinDuration      time.Duration
+	notifyMinDurationSet   bool
+	notifyOnLongRunning    bool
+	notifyOnLongRunningSet bool
+	noAnim                 bool
+	hookMode               bool
+	showVersion            bool
+	command                string
+	cmdArgs                []string
 }
 
 func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
 	var cfg cliConfig
 
 	var rendererRaw string
+	var notifyProtoRaw string
 	fs := flag.NewFlagSet("anim-runner", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&cfg.configPath, "config", "", "path to config.toml (default: $XDG_CONFIG_HOME/anim-runner/config.toml)")
@@ -68,6 +78,10 @@ func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
 	fs.StringVar(&cfg.successGIF, "success-gif", "", "path to custom GIF for success state")
 	fs.StringVar(&cfg.failureGIF, "failure-gif", "", "path to custom GIF for failure state")
 	fs.IntVar(&cfg.heightRows, "height", animation.DefaultTargetRows, "animation height in terminal rows")
+	fs.BoolVar(&cfg.notify, "notify", false, "enable opt-in terminal notification on command completion")
+	fs.StringVar(&notifyProtoRaw, "notify-protocol", "", "notification protocol (auto, bell, osc9, osc99, off)")
+	fs.DurationVar(&cfg.notifyMinDuration, "notify-min-duration", 0, "minimum command duration before sending completion notification (e.g. 10s)")
+	fs.BoolVar(&cfg.notifyOnLongRunning, "notify-on-long-running", false, "also send terminal notification when entering long_running state")
 	fs.BoolVar(&cfg.noAnim, "no-anim", false, "disable animation and run in passthrough mode")
 	fs.BoolVar(&cfg.hookMode, "hook", false, "run in shell-hook mode (only animate configured commands/subcommands)")
 	fs.BoolVar(&cfg.showVersion, "version", false, "print anim-runner version and exit")
@@ -91,6 +105,14 @@ func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
 			cfg.heightSet = true
 		case "long-running-after":
 			cfg.longRunningAfterSet = true
+		case "notify":
+			cfg.notifySet = true
+		case "notify-protocol":
+			cfg.notifyProtocolSet = true
+		case "notify-min-duration":
+			cfg.notifyMinDurationSet = true
+		case "notify-on-long-running":
+			cfg.notifyOnLongRunningSet = true
 		}
 	})
 
@@ -100,6 +122,13 @@ func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
 			return cliConfig{}, rerr
 		}
 		cfg.rendererMode = mode
+	}
+	if cfg.notifyProtocolSet {
+		proto, perr := terminal.ParseNotifyMode(notifyProtoRaw)
+		if perr != nil {
+			return cliConfig{}, perr
+		}
+		cfg.notifyProtocol = proto
 	}
 
 	if cfg.showVersion {
@@ -304,6 +333,31 @@ func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.
 		timing.LongRunningAfter = max(0, cliCfg.longRunningAfter)
 	}
 
+	notifyEnabled := resolved.Notify.Enabled
+	if cliCfg.notifySet {
+		notifyEnabled = cliCfg.notify
+	}
+	notifyOnComplete := notifyEnabled && resolved.Notify.OnComplete
+	notifyOnLongRunning := notifyEnabled && resolved.Notify.OnLongRunning
+	if cliCfg.notifyOnLongRunningSet {
+		if cliCfg.notifySet && !cliCfg.notify {
+			notifyOnLongRunning = false
+		} else {
+			notifyOnLongRunning = cliCfg.notifyOnLongRunning
+		}
+	}
+	notifyProtocol := resolved.Notify.Protocol
+	if notifyProtocol == "" {
+		notifyProtocol = terminal.NotifyAuto
+	}
+	if cliCfg.notifyProtocolSet {
+		notifyProtocol = cliCfg.notifyProtocol
+	}
+	notifyMinDuration := resolved.Notify.MinDuration
+	if cliCfg.notifyMinDurationSet {
+		notifyMinDuration = max(0, cliCfg.notifyMinDuration)
+	}
+
 	return runner.Options{
 		Command:            cliCfg.command,
 		Args:               cliCfg.cmdArgs,
@@ -315,8 +369,14 @@ func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.
 		SuccessGIFPath:     successGIF,
 		FailureGIFPath:     failureGIF,
 		LogRules:           resolved.LogRules,
-		Timing:             timing,
-		UseCustomTiming:    true,
+		Notify: runner.NotifyConfig{
+			Protocol:      notifyProtocol,
+			OnComplete:    notifyOnComplete,
+			OnLongRunning: notifyOnLongRunning,
+			MinDuration:   notifyMinDuration,
+		},
+		Timing:          timing,
+		UseCustomTiming: true,
 		IO: runner.PassthroughIO{
 			Stdin:  os.Stdin,
 			Stdout: stdout,
