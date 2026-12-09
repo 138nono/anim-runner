@@ -640,4 +640,151 @@ func TestRun_OptInNotifications(t *testing.T) {
 			t.Errorf("passthrough stdout = %q, want exact %q", stdout.String(), "plain-out")
 		}
 	})
+
+	t.Run("ctx cancellation suppresses completion notification", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+		defer cancel()
+
+		var stdout, stderr bytes.Buffer
+		_ = Run(ctx, Options{
+			Command:      "sh",
+			Args:         []string{"-c", "sleep 2"},
+			ForceManaged: true,
+			Notify: NotifyConfig{
+				Protocol:   terminal.NotifyOSC9,
+				OnComplete: true,
+			},
+			Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &stdout, Stderr: &stderr},
+		})
+		if strings.Contains(stdout.String(), "\x1b]9;") {
+			t.Errorf("canceled command must not emit completion notification: %q", stdout.String())
+		}
+	})
+
+	t.Run("OnComplete=false suppresses completion notification", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), Options{
+			Command:      "sh",
+			Args:         []string{"-c", "echo done"},
+			ForceManaged: true,
+			Notify: NotifyConfig{
+				Protocol:   terminal.NotifyOSC9,
+				OnComplete: false,
+			},
+			Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &stdout, Stderr: &stderr},
+		})
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		if strings.Contains(stdout.String(), "\x1b]9;") {
+			t.Errorf("OnComplete=false must not emit completion notification")
+		}
+	})
+
+	t.Run("same-chunk higher-priority rule and fast exit do not drop log_rules notify", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), Options{
+			Command:      "sh",
+			Args:         []string{"-c", "printf 'WARN_HIT\\nCRIT_HIT\\n'"},
+			ForceManaged: true,
+			LogRules: []state.TriggerRule{
+				{Name: "warn", Pattern: "WARN_HIT", Label: "Warn Hit", Priority: 10, Notify: true},
+				{Name: "crit", Pattern: "CRIT_HIT", Label: "Crit Hit", Priority: 20, Notify: false},
+			},
+			Notify: NotifyConfig{
+				Protocol: terminal.NotifyOSC9,
+			},
+			// MinRunning=0 tests fast-exit drain before stopRunning exits loop.
+			Timing:          state.Timing{MinRunning: 0, FinalDisplay: 0},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &stdout, Stderr: &stderr},
+		})
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		if cnt := strings.Count(stdout.String(), "\x1b]9;anim-runner: Warn Hit:"); cnt != 1 {
+			t.Errorf("expected 1 Warn Hit notification even with fast exit and higher-priority override, got %d", cnt)
+		}
+	})
+
+	t.Run("long_running notification still fires after log_rules hit", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), Options{
+			Command:      "sh",
+			Args:         []string{"-c", "echo WARN_EARLY; sleep 0.16"},
+			ForceManaged: true,
+			LogRules: []state.TriggerRule{
+				{Name: "warn", Pattern: "WARN_EARLY", Label: "Early Warn", Priority: 10, Notify: false},
+			},
+			Notify: NotifyConfig{
+				Protocol:      terminal.NotifyOSC99,
+				OnLongRunning: true,
+			},
+			Timing: state.Timing{
+				MinRunning:       10 * time.Millisecond,
+				FinalDisplay:     10 * time.Millisecond,
+				LongRunningAfter: 40 * time.Millisecond,
+			},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &stdout, Stderr: &stderr},
+		})
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		if cnt := strings.Count(stdout.String(), "\x1b]99;;anim-runner: Still running:"); cnt != 1 {
+			t.Errorf("expected 1 long_running notification even after log_rules hit, got %d", cnt)
+		}
+	})
+
+	t.Run("notification payload redacts command arguments and secrets", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		secret := "SUPER_SECRET_TOKEN_12345"
+		code := Run(context.Background(), Options{
+			Command:      "sh",
+			Args:         []string{"-c", "echo ok # " + secret},
+			ForceManaged: true,
+			Notify: NotifyConfig{
+				Protocol:   terminal.NotifyOSC9,
+				OnComplete: true,
+			},
+			Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &stdout, Stderr: &stderr},
+		})
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		out := stdout.String()
+		idx := strings.Index(out, "\x1b]9;")
+		if idx < 0 {
+			t.Fatalf("expected OSC 9 completion notification in output")
+		}
+		if strings.Contains(out[idx:], secret) {
+			t.Errorf("secret leaked into notification payload: %q", out[idx:])
+		}
+	})
+}
+
+func TestFormatNotifyCommand(t *testing.T) {
+	tests := []struct {
+		cmd  string
+		args []string
+		want string
+	}{
+		{cmd: "go", args: []string{"test", "-v", "./..."}, want: "go test"},
+		{cmd: "/usr/bin/docker", args: []string{"build", "--build-arg", "TOKEN=secret", "."}, want: "docker build"},
+		{cmd: "sh", args: []string{"-c", "curl -H 'Authorization: Bearer secret'"}, want: "sh"},
+		{cmd: "curl", args: []string{"-H", "Authorization: Bearer secret", "https://api.example.com"}, want: "curl"},
+		{cmd: "psql", args: []string{"postgres://user:pass@host/db"}, want: "psql"},
+		{cmd: "make", args: nil, want: "make"},
+	}
+	for _, tc := range tests {
+		if got := formatNotifyCommand(tc.cmd, tc.args); got != tc.want {
+			t.Errorf("formatNotifyCommand(%q, %v) = %q, want %q", tc.cmd, tc.args, got, tc.want)
+		}
+	}
 }
