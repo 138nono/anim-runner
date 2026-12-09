@@ -8,7 +8,17 @@ import (
 
 	"github.com/138nono/anim-runner/internal/renderer"
 	"github.com/138nono/anim-runner/internal/state"
+	"github.com/138nono/anim-runner/internal/terminal"
 )
+
+// NotifySettings holds resolved opt-in terminal notification preferences.
+type NotifySettings struct {
+	Enabled       bool
+	Protocol      terminal.NotifyMode
+	OnComplete    bool
+	OnLongRunning bool
+	MinDuration   time.Duration
+}
 
 // Resolved holds effective runtime settings for a specific command invocation.
 type Resolved struct {
@@ -22,6 +32,7 @@ type Resolved struct {
 	SuccessGIF     string
 	FailureGIF     string
 	LogRules       []state.TriggerRule
+	Notify         NotifySettings
 }
 
 // Resolve computes effective settings for the given command and arguments.
@@ -36,6 +47,20 @@ func (c *Config) Resolve(command string, args []string) Resolved {
 		defRenderer = renderer.ModeAuto
 	}
 
+	defNotifyProto, nerr := terminal.ParseNotifyMode(c.Default.NotifyProtocol)
+	if nerr != nil {
+		defNotifyProto = terminal.NotifyAuto
+	}
+	notifyCfg := NotifySettings{
+		Enabled:       c.Default.Notify != nil && *c.Default.Notify,
+		Protocol:      defNotifyProto,
+		OnComplete:    c.Default.NotifyOnComplete == nil || *c.Default.NotifyOnComplete,
+		OnLongRunning: c.Default.NotifyOnLongRunning != nil && *c.Default.NotifyOnLongRunning,
+	}
+	if c.Default.NotifyMinDurationMS != nil {
+		notifyCfg.MinDuration = time.Duration(max(0, *c.Default.NotifyMinDurationMS)) * time.Millisecond
+	}
+
 	res := Resolved{
 		Renderer:       defRenderer,
 		Height:         c.Default.Height,
@@ -45,6 +70,7 @@ func (c *Config) Resolve(command string, args []string) Resolved {
 		SuccessGIF:     c.resolvePath(c.Default.SuccessGIF),
 		FailureGIF:     c.resolvePath(c.Default.FailureGIF),
 		LogRules:       c.convertLogRules(c.LogRules),
+		Notify:         notifyCfg,
 	}
 
 	cmdBase := normalizeCommandName(command)
@@ -143,6 +169,23 @@ func (c *Config) applyRule(res *Resolved, rule CommandRule) {
 	if len(rule.LogRules) > 0 {
 		res.LogRules = mergeTriggerRules(res.LogRules, c.convertLogRules(rule.LogRules))
 	}
+	if rule.Notify != nil {
+		res.Notify.Enabled = *rule.Notify
+	}
+	if strings.TrimSpace(rule.NotifyProtocol) != "" {
+		if p, err := terminal.ParseNotifyMode(rule.NotifyProtocol); err == nil {
+			res.Notify.Protocol = p
+		}
+	}
+	if rule.NotifyOnComplete != nil {
+		res.Notify.OnComplete = *rule.NotifyOnComplete
+	}
+	if rule.NotifyOnLongRunning != nil {
+		res.Notify.OnLongRunning = *rule.NotifyOnLongRunning
+	}
+	if rule.NotifyMinDurationMS != nil {
+		res.Notify.MinDuration = time.Duration(max(0, *rule.NotifyMinDurationMS)) * time.Millisecond
+	}
 }
 
 func (c *Config) convertLogRules(rules []LogRule) []state.TriggerRule {
@@ -159,6 +202,7 @@ func (c *Config) convertLogRules(rules []LogRule) []state.TriggerRule {
 			Label:      strings.TrimSpace(r.Label),
 			GIFPath:    c.resolvePath(r.GIF),
 			Priority:   r.Priority,
+			Notify:     r.Notify,
 		})
 	}
 	return out

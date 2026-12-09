@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/138nono/anim-runner/assets"
 	"github.com/138nono/anim-runner/internal/animation"
@@ -12,6 +13,14 @@ import (
 	"github.com/138nono/anim-runner/internal/state"
 	"github.com/138nono/anim-runner/internal/terminal"
 )
+
+// NotifyConfig controls opt-in terminal notifications during Managed Mode.
+type NotifyConfig struct {
+	Protocol      terminal.NotifyMode
+	OnComplete    bool
+	OnLongRunning bool
+	MinDuration   time.Duration
+}
 
 // Options controls a single anim-runner execution.
 type Options struct {
@@ -26,6 +35,7 @@ type Options struct {
 	SuccessGIFPath     string
 	FailureGIFPath     string
 	LogRules           []state.TriggerRule
+	Notify             NotifyConfig
 	Timing             state.Timing
 	UseCustomTiming    bool
 	IO                 PassthroughIO
@@ -106,6 +116,13 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 		out = os.Stdout
 	}
 
+	notifyCfg := opts.Notify
+	if notifyCfg.Protocol != terminal.NotifyOff && hasAnyNotifyTrigger(notifyCfg, activeRules) {
+		notifyCfg.Protocol = terminal.ResolveNotifyMode(notifyCfg.Protocol, opts.LookupEnv)
+	} else {
+		notifyCfg.Protocol = terminal.NotifyOff
+	}
+
 	return RunManagedResult(ctx, opts.Command, opts.Args, ManagedConfig{
 		Out:        out,
 		WarnOut:    warnOut,
@@ -117,7 +134,20 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 		Anims:      anims,
 		LogRules:   activeRules,
 		LogMatcher: logMatcher,
+		Notify:     notifyCfg,
 	}, opts.IO)
+}
+
+func hasAnyNotifyTrigger(cfg NotifyConfig, rules []state.TriggerRule) bool {
+	if cfg.OnComplete || cfg.OnLongRunning {
+		return true
+	}
+	for _, r := range rules {
+		if r.Notify {
+			return true
+		}
+	}
+	return false
 }
 
 // ConfigureAnimationOptions computes pixel and cell scaling parameters for the
