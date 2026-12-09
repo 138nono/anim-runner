@@ -357,8 +357,9 @@ func mergeOptions(cliCfg cliConfig, resolved config.Resolved, stdout, stderr io.
 		notifyProtocol = cliCfg.notifyProtocol
 	}
 	// Explicit --notify=false or command-level notify=false suppresses all notifications
-	// including log_rules[].notify.
-	if (cliCfg.notifySet && !cliCfg.notify) || (!cliCfg.notifySet && !cliCfg.notifyOnLongRunningSet && resolved.Notify.CommandDisabled) {
+	// including log_rules[].notify unless explicitly re-enabled via CLI flags.
+	cliEnableLongRunning := cliCfg.notifyOnLongRunningSet && cliCfg.notifyOnLongRunning
+	if (cliCfg.notifySet && !cliCfg.notify) || (!cliCfg.notifySet && !cliEnableLongRunning && resolved.Notify.CommandDisabled) {
 		notifyProtocol = terminal.NotifyOff
 		notifyOnComplete = false
 		notifyOnLongRunning = false

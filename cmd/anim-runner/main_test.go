@@ -305,6 +305,25 @@ func TestMergeOptions_HookModeAndPrecedence(t *testing.T) {
 		t.Errorf("command-level notify=false must suppress all notifications: %+v", opts8c.Notify)
 	}
 
+	// Explicit --notify-on-long-running=false must not re-enable log_rules under command-level notify=false.
+	opts8d := mergeOptions(cliConfig{
+		command:                "go",
+		cmdArgs:                []string{"vet"},
+		notifyOnLongRunning:    false,
+		notifyOnLongRunningSet: true,
+	}, config.Resolved{
+		Notify: config.NotifySettings{
+			Enabled:         false,
+			CommandDisabled: true,
+			Protocol:        terminal.NotifyOSC9,
+			OnComplete:      true,
+		},
+		LogRules: []state.TriggerRule{{Name: "fail", Pattern: "FAIL", Notify: true}},
+	}, &bytes.Buffer{}, &bytes.Buffer{})
+	if opts8d.Notify.Protocol != terminal.NotifyOff || opts8d.Notify.OnComplete || opts8d.Notify.OnLongRunning {
+		t.Errorf("explicit --notify-on-long-running=false must keep CommandDisabled suppression: %+v", opts8d.Notify)
+	}
+
 	// --notify-on-long-running alone enables only long_running notification.
 	opts9 := mergeOptions(cliConfig{
 		command:                "go",
