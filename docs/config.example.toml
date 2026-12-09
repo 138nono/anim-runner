@@ -25,10 +25,10 @@ success_gif = ""
 failure_gif = ""
 # オプトイン端末通知（デフォルトはすべて OFF）
 # notify = false
-# notify_protocol = "auto" # "auto" | "bell" | "osc9" | "osc99" | "off"
+# notify_protocol = "auto" # "auto" | "bell" | "osc9" | "osc99" | "off"（Windows Terminal 等の auto は安全な bell にフォールバック）
 # notify_on_complete = true
 # notify_on_long_running = false
-# notify_min_duration_ms = 0 # 例: 10000（10秒以上かかった完了時のみ通知）
+# notify_min_duration_ms = 0 # 例: 10000（10秒以上かかった完了時のみ通知。負数は警告のうえ 0 にクランプ）
 
 # 透過ラッパー（`eval "$(anim-runner init bash)"`）の対象コマンドとGIF割り当て
 [[commands]]

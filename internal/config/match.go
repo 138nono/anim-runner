@@ -13,11 +13,12 @@ import (
 
 // NotifySettings holds resolved opt-in terminal notification preferences.
 type NotifySettings struct {
-	Enabled       bool
-	Protocol      terminal.NotifyMode
-	OnComplete    bool
-	OnLongRunning bool
-	MinDuration   time.Duration
+	Enabled         bool
+	CommandDisabled bool
+	Protocol        terminal.NotifyMode
+	OnComplete      bool
+	OnLongRunning   bool
+	MinDuration     time.Duration
 }
 
 // Resolved holds effective runtime settings for a specific command invocation.
@@ -171,6 +172,7 @@ func (c *Config) applyRule(res *Resolved, rule CommandRule) {
 	}
 	if rule.Notify != nil {
 		res.Notify.Enabled = *rule.Notify
+		res.Notify.CommandDisabled = !*rule.Notify
 	}
 	if strings.TrimSpace(rule.NotifyProtocol) != "" {
 		if p, err := terminal.ParseNotifyMode(rule.NotifyProtocol); err == nil {

@@ -99,7 +99,7 @@ go test -v ./...
 ### 4. 設定ファイル（`config.toml`）・ログキーワード検知・オプトイン通知
 XDG Base Directory 準拠で `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_HOME` があれば優先）を読み込みます。未配置でもデフォルト設定とバイナリ同梱 GIF でそのまま動作します。  
 `[[log_rules]]`（またはコマンド別の `[[commands.log_rules]]`）を定義すると、実行中のログ出力（ANSI カラー除去後）から部分文字列や正規表現に一致した瞬間にアニメーション・ラベルを動的に切り替えられます。  
-また、`notify = true`・`notify_protocol = "auto"|"bell"|"osc9"|"osc99"|"off"`・`notify_min_duration_ms`・`notify_on_long_running = true` およびルール単位の `notify = true` により、完了時・長時間実行到達時・ログ検知時のオプトイン端末通知も設定できます（デフォルト OFF。非対応端末や tmux / VS Code 統合端末では `auto` が安全な `bell` へフォールバックし、Passthrough Mode では一切通知しません）。設定の雛形は [`docs/config.example.toml`](docs/config.example.toml) を参照してください。
+また、`notify = true`・`notify_protocol = "auto"|"bell"|"osc9"|"osc99"|"off"`・`notify_min_duration_ms`・`notify_on_long_running = true` およびルール単位の `notify = true` により、完了時・長時間実行到達時・ログ検知時のオプトイン端末通知も設定できます（デフォルト OFF。Windows Terminal や tmux / VS Code 統合端末などの不明・非対応環境では `auto` が安全な `bell` へフォールバックし、Passthrough Mode では一切通知しません）。設定の雛形は [`docs/config.example.toml`](docs/config.example.toml) を参照してください。
 
 ## ビルド方法
 

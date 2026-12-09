@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -145,6 +146,7 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	defer footer.Restore()
 
 	cmdLabel := formatCommandLabel(command, args)
+	notifyCmdLabel := formatNotifyCommand(command, args)
 	startTime := time.Now()
 
 	var interrupted atomic.Bool
@@ -266,7 +268,7 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	animWG.Add(1)
 	go func() {
 		defer animWG.Done()
-		runAnimationLoop(ctx, stopRunning, interruptCh, triggerCh, &childExited, logMatcher, footer, cfg.Anims, cmdLabel, startTime, cfg.Timing.LongRunningAfter, notifyProto, cfg.Notify.OnLongRunning)
+		runAnimationLoop(ctx, stopRunning, interruptCh, triggerCh, &childExited, logMatcher, footer, cfg.Anims, cmdLabel, notifyCmdLabel, startTime, cfg.Timing.LongRunningAfter, notifyProto, cfg.Notify.OnLongRunning)
 	}()
 
 	waitErr := cmd.Wait()
@@ -311,7 +313,7 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 
 	// Emit opt-in completion notification after final frame & cursor restoration.
 	if !interrupted.Load() && ctx.Err() == nil && cfg.Notify.OnComplete && notifyProto != terminal.NotifyOff && childElapsed >= cfg.Notify.MinDuration {
-		notifyMsg := "anim-runner: " + state.FormatStatus(finalState, cmdLabel, childElapsed, exitInfo.Code)
+		notifyMsg := "anim-runner: " + state.FormatStatus(finalState, notifyCmdLabel, childElapsed, exitInfo.Code)
 		footer.WriteNotification(terminal.FormatNotification(notifyProto, notifyMsg))
 	}
 
@@ -337,6 +339,7 @@ func runAnimationLoop(
 	footer *terminal.FooterRegion,
 	anims Animations,
 	cmdLabel string,
+	notifyCmdLabel string,
 	startTime time.Time,
 	longRunningAfter time.Duration,
 	notifyProto terminal.NotifyMode,
@@ -347,8 +350,17 @@ func runAnimationLoop(
 	activeTriggerIdx := -1
 	activeTriggerLabel := ""
 	frameIdx := 0
-	var notifiedRules map[int]bool
 	longRunningNotified := false
+
+	drainLogNotifications := func(elapsed time.Duration) {
+		if logMatcher == nil || notifyProto == terminal.NotifyOff {
+			return
+		}
+		for _, rule := range logMatcher.DrainNotifications() {
+			notifyMsg := "anim-runner: " + state.FormatStatusWithLabel(rule.EffectiveLabel(), notifyCmdLabel, elapsed)
+			footer.WriteNotification(terminal.FormatNotification(notifyProto, notifyMsg))
+		}
+	}
 
 	for {
 		elapsed := time.Since(startTime)
@@ -360,26 +372,20 @@ func runAnimationLoop(
 				activeTriggerLabel = rule.EffectiveLabel()
 				activeAnim = anims.triggerAt(idx)
 				frameIdx = 0
-				if rule.Notify && notifyProto != terminal.NotifyOff && !notifiedRules[idx] {
-					if notifiedRules == nil {
-						notifiedRules = make(map[int]bool)
-					}
-					notifiedRules[idx] = true
-					notifyMsg := "anim-runner: " + state.FormatStatusWithLabel(activeTriggerLabel, cmdLabel, elapsed)
-					footer.WriteNotification(terminal.FormatNotification(notifyProto, notifyMsg))
-				}
 			}
+			drainLogNotifications(elapsed)
 		}
 
 		if activeTriggerIdx < 0 && activeState == state.Running && !childExited.Load() && longRunningAfter > 0 && elapsed >= longRunningAfter && anims.LongRunning != nil {
 			activeState = state.LongRunning
 			activeAnim = anims.LongRunning
 			frameIdx = 0
-			if notifyOnLongRunning && notifyProto != terminal.NotifyOff && !longRunningNotified {
-				longRunningNotified = true
-				notifyMsg := "anim-runner: " + state.FormatStatus(state.LongRunning, cmdLabel, elapsed, 0)
-				footer.WriteNotification(terminal.FormatNotification(notifyProto, notifyMsg))
-			}
+		}
+
+		if notifyOnLongRunning && notifyProto != terminal.NotifyOff && !longRunningNotified && !childExited.Load() && longRunningAfter > 0 && elapsed >= longRunningAfter {
+			longRunningNotified = true
+			notifyMsg := "anim-runner: " + state.FormatStatus(state.LongRunning, notifyCmdLabel, elapsed, 0)
+			footer.WriteNotification(terminal.FormatNotification(notifyProto, notifyMsg))
 		}
 
 		var frame renderer.PrebakedFrame
@@ -392,8 +398,10 @@ func runAnimationLoop(
 			frameIdx++
 		}
 
-		// Clamp frame sleep so slow-frame running GIFs transition promptly at longRunningAfter.
-		if activeTriggerIdx < 0 && activeState == state.Running && !childExited.Load() && longRunningAfter > 0 && elapsed < longRunningAfter && anims.LongRunning != nil {
+		// Clamp frame sleep so slow-frame running/trigger GIFs wake promptly at longRunningAfter.
+		needLongRunningVisual := activeTriggerIdx < 0 && activeState == state.Running && anims.LongRunning != nil
+		needLongRunningNotify := notifyOnLongRunning && notifyProto != terminal.NotifyOff && !longRunningNotified
+		if !childExited.Load() && longRunningAfter > 0 && elapsed < longRunningAfter && (needLongRunningVisual || needLongRunningNotify) {
 			if untilSwitch := longRunningAfter - elapsed; untilSwitch < delay {
 				delay = untilSwitch
 			}
@@ -412,6 +420,9 @@ func runAnimationLoop(
 		select {
 		case <-stop:
 			timer.Stop()
+			// Drain any log_rules notifications captured before PTY EOF so fast commands
+			// (e.g. MinRunning == 0) never drop a matched rule notification.
+			drainLogNotifications(time.Since(startTime))
 			return
 		case <-interrupt:
 			timer.Stop()
@@ -530,4 +541,33 @@ func formatCommandLabel(command string, args []string) string {
 		return command
 	}
 	return command + " " + strings.Join(args, " ")
+}
+
+// formatNotifyCommand builds a compact, secret-safe command label for OS
+// desktop notifications by keeping only the command basename and an optional
+// safe subcommand token (never exposing flags, URLs, tokens, or script bodies).
+func formatNotifyCommand(command string, args []string) string {
+	base := strings.TrimSpace(command)
+	if base != "" {
+		base = filepath.Base(base)
+	}
+	if len(args) > 0 && isSafeNotifySubcommand(args[0]) {
+		return base + " " + args[0]
+	}
+	return base
+}
+
+func isSafeNotifySubcommand(arg string) bool {
+	if arg == "" || len(arg) > 32 || strings.HasPrefix(arg, "-") {
+		return false
+	}
+	for i := 0; i < len(arg); i++ {
+		c := arg[i]
+		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		isDigit := c >= '0' && c <= '9'
+		if !isAlpha && !isDigit && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
 }

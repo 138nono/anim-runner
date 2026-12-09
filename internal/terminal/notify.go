@@ -17,7 +17,7 @@ const (
 	NotifyAuto NotifyMode = "auto"
 	// NotifyBell emits the standard terminal bell (\a / 0x07).
 	NotifyBell NotifyMode = "bell"
-	// NotifyOSC9 emits an OSC 9 notification (Windows Terminal / iTerm2 / WezTerm / ConEmu).
+	// NotifyOSC9 emits an OSC 9 notification (iTerm2 / WezTerm / Mintty / ConEmu).
 	NotifyOSC9 NotifyMode = "osc9"
 	// NotifyOSC99 emits a Kitty Desktop Notification Protocol OSC 99 sequence (Kitty / Ghostty / foot).
 	NotifyOSC99 NotifyMode = "osc99"
@@ -89,9 +89,12 @@ func ResolveNotifyMode(mode NotifyMode, lookupEnv func(string) (string, bool)) N
 		return NotifyOSC99
 	}
 
-	// ConEmu / iTerm2 / Windows Terminal style OSC 9 notifications.
-	if get("WT_SESSION") != "" ||
-		termProg == "iterm.app" ||
+	// ConEmu / iTerm2 style OSC 9 notifications.
+	// Note: Windows Terminal (WT_SESSION) supports OSC 9;4 / 9;9 subcommands,
+	// but many builds silently drop plain OSC 9;<message> toasts; therefore
+	// auto falls back safely to BEL on Windows Terminal and osc9 remains
+	// available via explicit configuration (--notify-protocol osc9).
+	if termProg == "iterm.app" ||
 		termProg == "wezterm" ||
 		termProg == "mintty" {
 		return NotifyOSC9
@@ -114,9 +117,9 @@ func FormatNotification(mode NotifyMode, message string) string {
 		if sanitized == "" {
 			sanitized = "anim-runner"
 		}
-		// Ensure the payload never starts with "4;" or "9;", which ConEmu and
-		// Windows Terminal interpret as progress bar or CWD subcommands.
-		if strings.HasPrefix(sanitized, "4;") || strings.HasPrefix(sanitized, "9;") {
+		// Ensure the payload never starts with "<digits>;", which ConEmu and
+		// compatible terminals reserve for numeric subcommands (e.g. 1;..12;, 4; progress, 9; CWD).
+		if hasLeadingDigitsSemicolon(sanitized) {
 			sanitized = "anim-runner: " + sanitized
 		}
 		return "\x1b]9;" + sanitized + "\x1b\\"
@@ -173,4 +176,12 @@ func sanitizeNotifyMessage(s string) string {
 		runes++
 	}
 	return strings.TrimSpace(b.String())
+}
+
+func hasLeadingDigitsSemicolon(s string) bool {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	return i > 0 && i < len(s) && s[i] == ';'
 }

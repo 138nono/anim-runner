@@ -402,8 +402,26 @@ notify_on_long_running = false
 	}
 
 	goVet := cfg.Resolve("go", []string{"vet"})
-	if goVet.Notify.Enabled || goVet.Notify.OnLongRunning {
+	if goVet.Notify.Enabled || goVet.Notify.OnLongRunning || !goVet.Notify.CommandDisabled {
 		t.Errorf("go vet disabled Notify = %+v", goVet.Notify)
+	}
+
+	// Negative notify_min_duration_ms clamps to 0 and emits a Parse warning.
+	negCfg, err := Parse([]byte(`
+[default]
+notify_min_duration_ms = -500
+[[commands]]
+name = "go"
+notify_min_duration_ms = -100
+`), "")
+	if err != nil {
+		t.Fatalf("Parse(negative notify_min_duration_ms) error = %v", err)
+	}
+	if len(negCfg.Warnings) != 2 {
+		t.Errorf("expected 2 warnings for negative notify_min_duration_ms, got %v", negCfg.Warnings)
+	}
+	if got := negCfg.Resolve("go", nil).Notify.MinDuration; got != 0 {
+		t.Errorf("clamped MinDuration = %v, want 0", got)
 	}
 
 	// Invalid notify_protocol must return a Parse error.
