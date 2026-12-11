@@ -55,6 +55,9 @@ func (g *InputGuard) Enable() error {
 	if !g.hasFD || g.closed || g.active {
 		return nil
 	}
+	// Best-effort foreground check before tcsetattr: we intentionally do not
+	// ignore SIGTTOU process-wide so we neither mutate a foreground shell's
+	// termios if backgrounded nor leak SIG_IGN to child processes.
 	if !IsForegroundTTY(uintptr(g.fd)) {
 		return nil
 	}

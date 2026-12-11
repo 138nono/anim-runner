@@ -485,6 +485,11 @@ subcommands = ["build"]
 running_gif = "gifs/yarn.gif"
 
 [[commands]]
+name = "systemctl"
+subcommands = ["status"]
+running_gif = "gifs/systemctl.gif"
+
+[[commands]]
 name = "mycli"
 subcommands = ["deploy"]
 running_gif = "gifs/deploy.gif"
@@ -641,6 +646,13 @@ running_gif = "gifs/wide_deploy.gif"
 			args:           []string{"--cwd", "./web", "build"},
 			wantMatched:    true,
 			wantRunningGIF: "/cfg/gifs/yarn.gif",
+		},
+		{
+			name:           "systemctl -n 20 -o json status",
+			cmd:            "systemctl",
+			args:           []string{"-n", "20", "-o", "json", "status", "nginx"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/systemctl.gif",
 		},
 		{
 			name:           "custom top-level global_value_flags matches deploy",
