@@ -1,0 +1,131 @@
+# anim-runner
+
+`anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI ツールです。  
+子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化します。
+
+## 主な特徴
+
+- **透過的な実行**: PTY 経由で出力と終了コードをそのまま維持。非 TTY・パイプ・リダイレクト・CI 環境や代表的な対話型コマンド（`vim` / `ssh` / `less` 等）では自動的に素通し（Passthrough Mode）へフォールバックします。
+- **同梱 GIF & カスタム GIF 対応**: オリジナルのドット絵 GIF（`running` / `long_running` / `success` / `failure` の 4 ステート）をバイナリに同梱。設定ファイルやフラグで手元の GIF へ差し替え可能です。
+- **マルチレンダラー**: TrueColor ハーフブロック（`halfblock`）、Sixel（`sixel`）、Kitty グラフィックスプロトコル（`kitty`）に対応し、デフォルトの `auto` で自動判定します。
+- **透過シェルフック**: `bash` / `zsh` 向けのフックを生成し、普段どおり `go test` や `docker build` を叩くだけで自動適用できます。
+- **ログキーワード検知**: 実行中のログ出力（ANSI カラー除去後）から文字列・正規表現をリアルタイム検知し、アニメーションやラベルを動的に切り替えられます。
+- **オプトイン端末通知**: コマンド完了時・長時間実行到達時・ログ検知時に、端末ベル / OSC 9 / OSC 99 で通知できます（デフォルト OFF）。
+
+## 対応環境
+
+| 環境 | 動作モード | 備考 |
+| :--- | :--- | :--- |
+| Linux / WSL2 (Ubuntu 等) | Managed Mode（フル機能） | TrueColor 対応ターミナル推奨（Sixel は Windows Terminal v1.22+ 等で動作） |
+| macOS | Managed Mode（フル機能） | Kitty / WezTerm / iTerm2 / Ghostty 等 |
+| Windows（ネイティブ） | Passthrough Mode | アニメーション描画を行わず安全に子プロセスを素通し実行 |
+
+## インストール
+
+### `go install`（推奨）
+
+```bash
+go install github.com/138nono/anim-runner/cmd/anim-runner@latest
+```
+
+※ Go `1.27.4` 以降が必要です。また、`$(go env GOPATH)/bin`（`GOBIN` 設定時は `$(go env GOBIN)`）に `PATH` が通っていることを確認してください。
+
+### GitHub Releases からバイナリを取得
+
+[Releases ページ](https://github.com/138nono/anim-runner/releases) からお使いの OS / アーキテクチャ（Linux / macOS / Windows の `amd64` / `arm64`）向けアーカイブをダウンロードし、`anim-runner` を `PATH` 配下へ配置します。
+
+## 使い方
+
+### 1. 単発実行
+
+```bash
+# 任意のコマンドをラップして実行
+anim-runner -- go test -v ./...
+
+# カスタム GIF・表示高さ・長時間実行への切り替え時間を指定
+anim-runner --height 8 --long-running-after 3s --running-gif ./my.gif -- make test
+
+# Sixel や Kitty プロトコルでの高精細描画を指定
+anim-runner --renderer sixel -- go test -v ./...
+
+# 完了時・長時間実行時のオプトイン端末通知を有効化
+# （通知プロトコル指定フラグ: --notify-protocol auto|bell|osc9|osc99|off）
+anim-runner --notify --notify-min-duration 10s --notify-on-long-running -- go test ./...
+
+# 設定ファイルを明示指定して実行
+# （ステート別 GIF フラグ: --running-gif / --long-running-gif / --success-gif / --failure-gif）
+anim-runner --config ~/.config/anim-runner/config.toml -- go test ./...
+
+# アニメーションを無効化して素通し実行 / バージョン確認
+anim-runner --no-anim -- ls -la
+anim-runner --version
+```
+
+### 2. アニメーションのプレビュー（`preview`）
+
+同梱 GIF や手元のカスタム GIF の見え方をターミナル上で即座に確認できます。
+
+```bash
+# 全 4 ステート（running / long_running / success / failure）を順にプレビュー
+anim-runner preview
+
+# 特定ステート・レンダラー・カスタム GIF・config.toml 設定をプレビュー
+anim-runner preview --renderer sixel
+anim-runner preview --state long_running --duration 3s
+anim-runner preview --gif ./my.gif --height 8
+anim-runner preview --config ~/.config/anim-runner/config.toml
+```
+
+※ `--config` を省略した場合は、`config.toml` を自動読込せずバイナリ同梱のデフォルト GIF をプレビューします。
+
+### 3. 透過ラッパー（日常利用）
+
+`anim-runner` を `PATH` に配置したうえで、シェル設定に 1 行追加します。
+
+```bash
+# ~/.bashrc の場合
+eval "$(anim-runner init bash)"
+
+# ~/.zshrc の場合
+eval "$(anim-runner init zsh)"
+```
+
+ローカルビルドしたバイナリで試す場合は `--bin` で絶対パスを指定できます（`--config` で設定ファイルパスも固定可能です）。
+
+```bash
+eval "$(./bin/anim-runner init bash --bin "$PWD/bin/anim-runner")"
+```
+
+※ デフォルトのフック対象は `go`（`build` / `test` / `vet`）と `docker`（`build`）です。`config.toml` の `[[commands]]` に新しいコマンド名を追加した場合は、シェルを再読み込み（`eval "$(anim-runner init ...)"` を再実行）してください。  
+※ Managed Mode では標準入力を子プロセスへ転送しないため、入力待ちを伴うコマンド・サブコマンドは `passthrough_commands` / `passthrough = true` に登録するか、`ANIM_RUNNER_DISABLE=1 <command>`（または単発実行の `--no-anim`）で素通し実行してください。
+
+### 4. 設定ファイル（`config.toml`）・ログ検知・オプトイン通知
+
+XDG Base Directory 準拠で `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_HOME` があれば優先）を読み込みます。設定ファイルがなくてもデフォルト設定と同梱 GIF でそのまま動作します。
+
+- **コマンド別設定（`[[commands]]`）**: コマンド・サブコマンドごとにレンダラー、GIF、高さ、長時間閾値、通知設定、パススルー設定を上書きできます。
+- **ログキーワード検知（`[[log_rules]]` / `[[commands.log_rules]]`）**: ログ出力（ANSI カラー除去後）に部分文字列や正規表現が一致した瞬間に、アニメーション・ラベルを動的に切り替えられます。
+- **オプトイン端末通知**: `notify = true`、`notify_protocol = "auto"|"bell"|"osc9"|"osc99"|"off"`、`notify_min_duration_ms`、`notify_on_long_running = true` およびルール単位の `notify = true` で通知を設定できます（デフォルト OFF。Windows Terminal や tmux / VS Code 統合端末などの不明・非対応環境では `auto` が安全な `bell` へフォールバックし、Passthrough Mode では一切通知しません）。
+
+設定の雛形は [`docs/config.example.toml`](docs/config.example.toml) を参照してください。
+
+## 開発・コントリビュート
+
+ソースからのビルドやテストの基本コマンドは以下のとおりです。
+
+```bash
+make build      # bin/anim-runner をビルド
+make test       # ユニットテスト
+make test-race  # Race Detector 付きテスト
+make check      # gofmt / go vet / test / golangci-lint を一括実行
+```
+
+必要なツール・ディレクトリ構成・CI・リリース手順などの詳細は以下を参照してください。
+
+- [開発ガイド (`docs/development.md`)](docs/development.md)
+- [要件定義・設計仕様書 (`docs/architecture/specification.md`)](docs/architecture/specification.md)
+
+## ライセンス
+
+本プロジェクトのソースコードおよびバイナリ同梱のオリジナルドット絵 GIF アセット（`assets/default_*.gif`）は、いずれも [MIT License](LICENSE) のもとで提供されます。  
+依存するサードパーティライブラリのライセンス一覧は [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES) に記載しています。
