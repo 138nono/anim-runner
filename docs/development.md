@@ -1,0 +1,139 @@
+# 開発ガイド
+
+本ドキュメントでは、`anim-runner` のビルド・テスト・コントリビューションおよびリリース運用に必要な手順をまとめます。
+
+---
+
+## 1. 必要なツール
+
+| ツール | バージョン / 要件 | 用途 |
+| :--- | :--- | :--- |
+| Go | `go.mod` に準拠（現在 `1.27.4`） | ビルド・テスト |
+| GNU Make | 任意 | 開発タスク実行 |
+| C コンパイラ（`gcc` 等） | Race Detector 対応環境 | `go test -race` の実行 |
+| `golangci-lint` | `v2.15` 系（v2 スキーマ） | 静的解析 |
+| Git | 任意 | ソース管理 |
+
+> **WSL2 環境で開発する場合の注意**  
+> リポジトリは WSL2 の Linux ファイルシステム配下（例: `~/projects/anim-runner`）に配置してください。`/mnt/c/...` 配下は I/O 性能やファイルパーミッション・改行コードの問題が発生しやすいため非推奨です。
+
+### `golangci-lint` のセットアップ
+
+`.golangci.yml` は **golangci-lint v2 スキーマ（`version: "2"`）** を採用しており、CI（`.github/workflows/ci.yml`）では `v2.15` 系を使用しています。ローカルも同一メジャー・マイナーバージョンを揃えてください。
+
+```bash
+curl -sSfL https://golangci-lint.run/install.sh | sh -s -- -b "$(go env GOPATH)/bin" v2.15.0
+golangci-lint --version
+golangci-lint config verify
+```
+
+---
+
+## 2. Makefile タスク
+
+よく使う開発コマンドは `Makefile` に定義しています。
+
+| コマンド | 内容 |
+| :--- | :--- |
+| `make build` | `./cmd/anim-runner` を `bin/anim-runner` にビルド |
+| `make build-cross` | `linux` / `darwin` / `windows`（`amd64` / `arm64`）の 6 ターゲットクロスビルド検証 |
+| `make test` | `go test ./...` でユニットテストを実行 |
+| `make test-race` | `go test -race ./...` でデータ競合検出付きテストを実行 |
+| `make lint` | `golangci-lint run` で静的解析を実行 |
+| `make fmt` | `gofmt -w .` で全 Go ファイルをフォーマット |
+| `make check` | `gofmt` 差分チェック → `go vet ./...` → `make test` → `make lint` |
+| `make clean` | `bin/` およびカバレッジ生成物を削除 |
+
+---
+
+## 3. ディレクトリ構成
+
+```text
+anim-runner/
+├── .github/
+│   └── workflows/
+│       ├── ci.yml                  # GitHub Actions CI（fmt / vet / test -race / lint / build / cross-build）
+│       └── release.yml             # タグ Push 時の GoReleaser 自動リリース
+├── assets/
+│   ├── embed.go                    # //go:embed によるデフォルト GIF 同梱
+│   ├── default_running.gif         # オリジナルドット絵 GIF（実行中）
+│   ├── default_long_running.gif    # オリジナルドット絵 GIF（長時間実行中）
+│   ├── default_success.gif         # オリジナルドット絵 GIF（成功時）
+│   └── default_failure.gif         # オリジナルドット絵 GIF（失敗時）
+├── cmd/
+│   └── anim-runner/
+│       ├── main.go                 # CLI エントリポイント（単発実行 / init bash|zsh / --hook / --version）
+│       ├── preview.go              # `anim-runner preview` サブコマンド
+│       ├── signal_unix.go          # Unix 向けシグナル再送出・プレビュー端末監視
+│       └── signal_other.go         # 非 Unix 向けスタブ実装
+├── internal/
+│   ├── animation/                  # GIF デコード・Disposal 合成・リサイズ
+│   ├── config/                     # XDG 準拠 config.toml ロード・コマンド/サブコマンドマッチング
+│   ├── renderer/                   # マルチレンダラー（halfblock / sixel / kitty）プリベイク・レイアウト
+│   ├── runner/                     # Managed Mode（PTY）と Passthrough Mode の実行・シグナル制御
+│   ├── shell/                      # bash / zsh 透過シェルフック生成
+│   ├── state/                      # 実行ステート・表示時間管理・ログキーワード検知（LogMatcher）
+│   └── terminal/                   # TTY 判定・下部固定描画領域（FooterRegion）・オプトイン通知・端末復旧ガード
+├── docs/
+│   ├── architecture/
+│   │   └── specification.md        # 要件定義・設計仕様書（v2.2）
+│   ├── config.example.toml         # config.toml の設定テンプレート
+│   └── development.md              # 開発ガイド（本ファイル）
+├── .gitattributes                  # 改行コード（LF）統一設定
+├── .gitignore                      # Git 除外設定
+├── .golangci.yml                   # golangci-lint (v2) 設定
+├── .goreleaser.yaml                # クロスコンパイル・リリースアーカイブ設定（GoReleaser v2）
+├── AGENTS.md                       # 設計・テスト・Git 運用ルール
+├── LICENSE                         # MIT License（ソースコードおよび同梱 GIF アセット）
+├── Makefile                        # 開発用タスク定義
+├── README.md
+├── THIRD_PARTY_NOTICES             # 依存ライブラリのライセンス一覧
+├── go.mod
+└── go.sum
+```
+
+---
+
+## 4. ブランチ・PR 運用
+
+- デフォルトブランチは `main` です。
+- 改行コードは `.gitattributes`（`* text=auto eol=lf`）により LF に統一しています。
+- ブランチ運用は **軽量 GitHub Flow** を採用しています：
+  - **GitHub Issue に紐づく変更**（ドキュメント修正や軽微な修正を含む）および **機能追加・中〜大きな改修** は、トピックブランチ（`feat/...` / `fix/...` / `docs/...` 等）を作成し、Pull Request 経由で CI・レビューを通過してから `main` へマージします。
+  - Issue に紐づく PR の本文には `Closes #<Issue番号>` を記載し、マージによって Issue をクローズします。
+- コミット・PR 作成前に必ず `make check` を通し、並行処理やクロスプラットフォームに関わる変更ではあわせて `make test-race`・`make build-cross` を実行してください。
+
+---
+
+## 5. GitHub Actions CI
+
+`.github/workflows/ci.yml` により、`main` ブランチへの `push` およびすべての `pull_request` で以下が自動実行されます（`ubuntu-latest`）。
+
+1. `gofmt -l .` によるフォーマット差分チェック
+2. `go vet ./...`
+3. `go test -race ./...`
+4. `golangci/golangci-lint-action@v7`（`version: v2.15`）による静的解析
+5. `go build ./...`
+6. 残り 5 ターゲット（`linux/arm64`、`darwin`/`windows` の `amd64`/`arm64`）向けクロスコンパイル検証
+
+---
+
+## 6. リリース手順（メンテナー向け）
+
+`.goreleaser.yaml` と `.github/workflows/release.yml` により、`v*` タグの Push をトリガーに GitHub Releases が自動作成されます。
+
+1. `main` ブランチで `make check`・`make test-race`・`make build-cross` が通ることを確認します。
+2. タグ作成前に `cmd/anim-runner/main.go` のデフォルト `version` 変数（`-ldflags -X` 注入対象）をリリースバージョン（先頭の `v` を除いた `"X.Y.Z"` 形式）へ更新します。依存ライブラリを更新した場合は `THIRD_PARTY_NOTICES` も最新化し、`main` ブランチへ反映（コミット＆`git push origin main` または PR マージ後に最新 `main` を Pull）して CI 通過を確認します。
+3. 最新 `main` の先頭コミットに対してセマンティックバージョンの注釈付きタグを作成し、Push します（例：`vX.Y.Z` を対象バージョンに置換）：
+   ```bash
+   git tag -a vX.Y.Z -m "Release vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+4. GitHub Actions の `Release` ワークフローが `go test -race ./...` を通過したあと、6 ターゲットのアーカイブ（`LICENSE` / `README.md` / `THIRD_PARTY_NOTICES` / `docs/config.example.toml` 同梱）と `checksums.txt` を公開します。
+
+---
+
+## 7. 関連ドキュメント
+
+- [要件定義・設計仕様書 (`docs/architecture/specification.md`)](architecture/specification.md)
+- [設計・テスト・Git 運用ルール (`AGENTS.md`)](../AGENTS.md)
