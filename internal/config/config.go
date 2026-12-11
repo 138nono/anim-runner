@@ -17,11 +17,12 @@ import (
 
 // Config represents the user configuration loaded from config.toml.
 type Config struct {
-	Default             Defaults      `toml:"default"`
-	PassthroughCommands []string      `toml:"passthrough_commands"`
-	LogRules            []LogRule     `toml:"log_rules"`
-	Commands            []CommandRule `toml:"commands"`
-	Warnings            []string      `toml:"-"`
+	Default             Defaults            `toml:"default"`
+	PassthroughCommands []string            `toml:"passthrough_commands"`
+	GlobalValueFlags    map[string][]string `toml:"global_value_flags"`
+	LogRules            []LogRule           `toml:"log_rules"`
+	Commands            []CommandRule       `toml:"commands"`
+	Warnings            []string            `toml:"-"`
 
 	baseDir string
 	homeDir string
@@ -61,6 +62,7 @@ type Defaults struct {
 type CommandRule struct {
 	Name                string    `toml:"name"`
 	Subcommands         []string  `toml:"subcommands"`
+	GlobalValueFlags    []string  `toml:"global_value_flags"`
 	Passthrough         bool      `toml:"passthrough"`
 	Renderer            string    `toml:"renderer"`
 	Height              int       `toml:"height"`
@@ -196,7 +198,24 @@ func Parse(data []byte, baseDir string) (*Config, error) {
 	if err := validateLogRules("log_rules", cfg.LogRules); err != nil {
 		return nil, err
 	}
+	for cmdName, flags := range cfg.GlobalValueFlags {
+		if normalizeCommandName(cmdName) == "" {
+			return nil, fmt.Errorf("global_value_flags: command name must not be empty")
+		}
+		norm, ferr := validateGlobalValueFlags(fmt.Sprintf("global_value_flags[%q]", cmdName), flags)
+		if ferr != nil {
+			return nil, ferr
+		}
+		cfg.GlobalValueFlags[cmdName] = norm
+	}
 	for i := range cfg.Commands {
+		if len(cfg.Commands[i].GlobalValueFlags) > 0 {
+			norm, ferr := validateGlobalValueFlags(fmt.Sprintf("commands[%d].global_value_flags", i), cfg.Commands[i].GlobalValueFlags)
+			if ferr != nil {
+				return nil, ferr
+			}
+			cfg.Commands[i].GlobalValueFlags = norm
+		}
 		if strings.TrimSpace(cfg.Commands[i].Renderer) != "" {
 			mode, rerr := renderer.ParseMode(cfg.Commands[i].Renderer)
 			if rerr != nil {
