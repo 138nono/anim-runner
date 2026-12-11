@@ -5,6 +5,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/138nono/anim-runner/internal/state"
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 func TestRunManaged_InteractiveStdinPrompt_Pipe(t *testing.T) {
@@ -280,4 +282,82 @@ func TestStdinForwarder_PauseResumeStop(t *testing.T) {
 	// Stop permanently halts forwarding; subsequent Start must remain a no-op.
 	fwd.Stop()
 	fwd.Start()
+}
+
+func TestStdinForwarder_PauseAndStopDoNotBlockWhenWriteFull(t *testing.T) {
+	srcR, srcW, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe(src) error = %v", err)
+	}
+	defer func() {
+		_ = srcR.Close()
+		_ = srcW.Close()
+	}()
+
+	dstR, dstW, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe(dst) error = %v", err)
+	}
+	defer func() {
+		_ = dstR.Close()
+		_ = dstW.Close()
+	}()
+
+	// Completely fill dstW's kernel pipe buffer so POLLOUT is cleared and any
+	// blocking write to dstW would stall indefinitely.
+	dstFD := int(dstW.Fd())
+	if err := unix.SetNonblock(dstFD, true); err != nil {
+		t.Fatalf("SetNonblock(true) error = %v", err)
+	}
+	fill := bytes.Repeat([]byte("A"), 4096)
+	for {
+		_, werr := unix.Write(dstFD, fill)
+		if werr != nil {
+			if errors.Is(werr, unix.EAGAIN) || errors.Is(werr, unix.EWOULDBLOCK) {
+				break
+			}
+			t.Fatalf("fill dst pipe error = %v", werr)
+		}
+	}
+	if err := unix.SetNonblock(dstFD, false); err != nil {
+		t.Fatalf("SetNonblock(false) error = %v", err)
+	}
+
+	fwd := newStdinForwarder(srcR, dstW)
+	fwd.Start()
+
+	if _, err := io.WriteString(srcW, "blocked-payload"); err != nil {
+		t.Fatalf("write srcW: %v", err)
+	}
+	// Give pump time to read from srcR and block in writePoll waiting for POLLOUT.
+	time.Sleep(40 * time.Millisecond)
+
+	paused := make(chan struct{})
+	go func() {
+		fwd.Pause()
+		close(paused)
+	}()
+	select {
+	case <-paused:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Pause() blocked indefinitely while destination pipe was full")
+	}
+
+	// Resume and repeat with Stop() while destination is still full.
+	fwd.Start()
+	if _, err := io.WriteString(srcW, "second-blocked-payload"); err != nil {
+		t.Fatalf("write srcW second: %v", err)
+	}
+	time.Sleep(40 * time.Millisecond)
+
+	stopped := make(chan struct{})
+	go func() {
+		fwd.Stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop() blocked indefinitely while destination pipe was full")
+	}
 }

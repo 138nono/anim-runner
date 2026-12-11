@@ -103,6 +103,8 @@ var builtinGlobalValueFlags = map[string][]string{
 		"-H", "--host",
 		"-M", "--machine",
 		"-t", "--type",
+		"-n", "--lines",
+		"-o", "--output",
 		"--root",
 		"-p", "--property",
 	},
@@ -158,6 +160,8 @@ func baseValueFlagsForCommand(cmdBase string, configured map[string][]string) ma
 	if builtins, ok := builtinGlobalValueFlags[strings.ToLower(cmdBase)]; ok {
 		add(builtins)
 	}
+	// User-configured [global_value_flags] keys follow the same exact
+	// normalizeCommandName match semantics as [[commands]].name on Unix.
 	for k, flags := range configured {
 		if normalizeCommandName(k) == cmdBase {
 			add(flags)

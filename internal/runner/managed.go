@@ -155,6 +155,9 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 			if err := guard.Enable(); err == nil {
 				stdinGuard = guard
 				stdinFwd = newStdinForwarder(cfg.Stdin, ptmx)
+			} else {
+				_, _ = fmt.Fprintf(resolveWarnOut(cfg.WarnOut, fallbackIO.Stderr),
+					"anim-runner: warning: failed to configure terminal input mode: %v (disabling stdin forwarding)\n", err)
 			}
 		} else {
 			stdinFwd = newStdinForwarder(cfg.Stdin, ptmx)
@@ -224,7 +227,14 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 					continue
 				}
 				// Re-apply input mode, sync PTY size, and redraw footer cleanly after fg.
-				_ = stdinGuard.Enable()
+				stdinReady := true
+				if stdinGuard != nil {
+					if err := stdinGuard.Enable(); err != nil {
+						stdinReady = false
+					} else {
+						stdinReady = stdinGuard.Active()
+					}
+				}
 				if cfg.HasTTYFD && terminal.IsTerminal(cfg.TTYFD) {
 					w, h := terminal.Size(cfg.TTYFD)
 					footer.SetWidth(w)
@@ -235,7 +245,9 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 				}
 				childStopped.Store(false)
 				forwardSignalToChild(cmd.Process, syscall.SIGCONT)
-				stdinFwd.Start()
+				if stdinReady {
+					stdinFwd.Start()
+				}
 			case <-sigDone:
 				return
 			}
@@ -267,14 +279,7 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	if logMatcher == nil && len(cfg.LogRules) > 0 {
 		lm, lmErr := state.NewLogMatcher(cfg.LogRules)
 		if lmErr != nil {
-			warnOut := cfg.WarnOut
-			if warnOut == nil {
-				warnOut = fallbackIO.Stderr
-			}
-			if warnOut == nil {
-				warnOut = os.Stderr
-			}
-			_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: invalid log_rules: %v (disabling log triggers)\n", lmErr)
+			_, _ = fmt.Fprintf(resolveWarnOut(cfg.WarnOut, fallbackIO.Stderr), "anim-runner: warning: invalid log_rules: %v (disabling log triggers)\n", lmErr)
 		} else {
 			logMatcher = lm
 		}
@@ -379,7 +384,7 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	}
 
 	// Shut down signal/resize/reader goroutines cleanly before unregistering signal
-	// handlers so a resuming SIGTSTP handler can never re-register tstpCh.
+	// handlers so no in-flight handler interacts with stopped channels.
 	close(sigDone)
 	wg.Wait()
 	signal.Stop(sigCh)
@@ -557,6 +562,16 @@ func sleepOrCancel(ctx context.Context, d time.Duration, interrupt <-chan struct
 	case <-ctx.Done():
 		return false
 	}
+}
+
+func resolveWarnOut(primary, fallback io.Writer) io.Writer {
+	if primary != nil {
+		return primary
+	}
+	if fallback != nil {
+		return fallback
+	}
+	return os.Stderr
 }
 
 func forwardSignalToChild(proc *os.Process, sig os.Signal) {
