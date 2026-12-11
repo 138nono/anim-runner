@@ -87,6 +87,7 @@ func (a Animations) cleanupSequence() string {
 
 // ManagedConfig configures Managed PTY execution.
 type ManagedConfig struct {
+	Stdin      *os.File
 	Out        io.Writer
 	WarnOut    io.Writer
 	TTYFD      uintptr
@@ -145,15 +146,41 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	_ = footer.Start()
 	defer footer.Restore()
 
+	var stdinGuard *terminal.InputGuard
+	var stdinFwd *stdinForwarder
+	if cfg.Stdin != nil {
+		stdinFD := cfg.Stdin.Fd()
+		if terminal.IsTerminal(stdinFD) {
+			guard := terminal.NewInputGuard(stdinFD)
+			if err := guard.Enable(); err == nil {
+				stdinGuard = guard
+				stdinFwd = newStdinForwarder(cfg.Stdin, ptmx)
+			} else {
+				_, _ = fmt.Fprintf(resolveWarnOut(cfg.WarnOut, fallbackIO.Stderr),
+					"anim-runner: warning: failed to configure terminal input mode: %v (disabling stdin forwarding)\n", err)
+			}
+		} else {
+			stdinFwd = newStdinForwarder(cfg.Stdin, ptmx)
+		}
+	}
+	defer stdinGuard.Close()
+	defer stdinFwd.Stop()
+	stdinFwd.Start()
+
 	cmdLabel := formatCommandLabel(command, args)
 	notifyCmdLabel := formatNotifyCommand(command, args)
 	startTime := time.Now()
 
 	var interrupted atomic.Bool
+	var childExited atomic.Bool
+	var childStopped atomic.Bool
 	sigCh := make(chan os.Signal, 4)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGHUP)
 	interruptCh := make(chan struct{})
 	var interruptOnce sync.Once
+
+	tstpCh := make(chan os.Signal, 2)
+	signal.Notify(tstpCh, syscall.SIGTSTP)
 
 	contCh := make(chan os.Signal, 2)
 	signal.Notify(contCh, syscall.SIGCONT)
@@ -161,7 +188,7 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	sigDone := make(chan struct{})
 	var wg sync.WaitGroup
 
-	// Signal forwarding goroutine.
+	// Signal forwarding and job-control (SIGTSTP / SIGCONT) goroutine.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -171,14 +198,56 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 				interrupted.Store(true)
 				interruptOnce.Do(func() { close(interruptCh) })
 				forwardSignalToChild(cmd.Process, sig)
+				if childStopped.Swap(false) {
+					forwardSignalToChild(cmd.Process, syscall.SIGCONT)
+				}
+			case <-tstpCh:
+				if interrupted.Load() || childExited.Load() {
+					continue
+				}
+				stdinFwd.Pause()
+				// The child runs in its own PTY session (orphaned pgrp), where
+				// SIG_DFL SIGTSTP is ignored by POSIX; use SIGSTOP so it pauses.
+				childStopped.Store(true)
+				forwardSignalToChild(cmd.Process, syscall.SIGSTOP)
+				footer.Suspend()
+				stdinGuard.Restore()
+				// Go's runtime keeps its signal handler installed for SIGTSTP
+				// even after signal.Reset (and treats default SIGTSTP as _SigIgn),
+				// so self-stop using uncatchable SIGSTOP instead.
+				_ = syscall.Kill(os.Getpid(), syscall.SIGSTOP)
 			case <-contCh:
-				// Re-hide cursor and redraw footer cleanly after Ctrl+Z / fg resume.
+				if childExited.Load() {
+					continue
+				}
+				if interrupted.Load() {
+					if childStopped.Swap(false) {
+						forwardSignalToChild(cmd.Process, syscall.SIGCONT)
+					}
+					continue
+				}
+				// Re-apply input mode, sync PTY size, and redraw footer cleanly after fg.
+				stdinReady := true
+				if stdinGuard != nil {
+					if err := stdinGuard.Enable(); err != nil {
+						stdinReady = false
+					} else {
+						stdinReady = stdinGuard.Active()
+					}
+				}
 				if cfg.HasTTYFD && terminal.IsTerminal(cfg.TTYFD) {
 					w, h := terminal.Size(cfg.TTYFD)
 					footer.SetWidth(w)
 					_ = pty.Setsize(ptmx, computePTYSize(w, h, footerRows))
 				}
-				footer.Resume()
+				if !cfg.HasTTYFD || terminal.IsForegroundTTY(cfg.TTYFD) {
+					footer.Resume()
+				}
+				childStopped.Store(false)
+				forwardSignalToChild(cmd.Process, syscall.SIGCONT)
+				if stdinReady {
+					stdinFwd.Start()
+				}
 			case <-sigDone:
 				return
 			}
@@ -210,20 +279,12 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	if logMatcher == nil && len(cfg.LogRules) > 0 {
 		lm, lmErr := state.NewLogMatcher(cfg.LogRules)
 		if lmErr != nil {
-			warnOut := cfg.WarnOut
-			if warnOut == nil {
-				warnOut = fallbackIO.Stderr
-			}
-			if warnOut == nil {
-				warnOut = os.Stderr
-			}
-			_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: invalid log_rules: %v (disabling log triggers)\n", lmErr)
+			_, _ = fmt.Fprintf(resolveWarnOut(cfg.WarnOut, fallbackIO.Stderr), "anim-runner: warning: invalid log_rules: %v (disabling log triggers)\n", lmErr)
 		} else {
 			logMatcher = lm
 		}
 	}
 	triggerCh := make(chan struct{}, 1)
-	var childExited atomic.Bool
 
 	// PTY output reader goroutine.
 	readDone := make(chan struct{})
@@ -276,6 +337,11 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	childExited.Store(true)
 	exitInfo := ExitInfoFromError(waitErr)
 
+	// Stop forwarding stdin and restore TTY input mode immediately after child
+	// exit so no keystrokes are consumed during completion display.
+	stdinFwd.Stop()
+	stdinGuard.Close()
+
 	// Drain remaining PTY output cleanly, then close ptmx so reader cannot leak.
 	select {
 	case <-readDone:
@@ -317,14 +383,16 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 		footer.WriteNotification(terminal.FormatNotification(notifyProto, notifyMsg))
 	}
 
-	// Shut down signal/resize/reader goroutines cleanly.
+	// Shut down signal/resize/reader goroutines cleanly before unregistering signal
+	// handlers so no in-flight handler interacts with stopped channels.
 	close(sigDone)
+	wg.Wait()
 	signal.Stop(sigCh)
+	signal.Stop(tstpCh)
 	signal.Stop(contCh)
 	if winchCh != nil {
 		signal.Stop(winchCh)
 	}
-	wg.Wait()
 
 	return exitInfo
 }
@@ -494,6 +562,16 @@ func sleepOrCancel(ctx context.Context, d time.Duration, interrupt <-chan struct
 	case <-ctx.Done():
 		return false
 	}
+}
+
+func resolveWarnOut(primary, fallback io.Writer) io.Writer {
+	if primary != nil {
+		return primary
+	}
+	if fallback != nil {
+		return fallback
+	}
+	return os.Stderr
 }
 
 func forwardSignalToChild(proc *os.Process, sig os.Signal) {

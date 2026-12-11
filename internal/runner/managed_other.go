@@ -5,6 +5,7 @@ package runner
 import (
 	"context"
 	"io"
+	"os"
 
 	"github.com/138nono/anim-runner/internal/renderer"
 	"github.com/138nono/anim-runner/internal/state"
@@ -21,6 +22,7 @@ type Animations struct {
 
 // ManagedConfig configures Managed PTY execution.
 type ManagedConfig struct {
+	Stdin      *os.File
 	Out        io.Writer
 	WarnOut    io.Writer
 	TTYFD      uintptr
