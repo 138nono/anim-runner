@@ -432,3 +432,273 @@ notify_min_duration_ms = -100
 		t.Fatal("expected error for invalid commands[0].notify_protocol")
 	}
 }
+
+func TestParseAndResolve_GlobalValueFlags(t *testing.T) {
+	raw := `
+[global_value_flags]
+mycli = ["-e", "--env", "--config"]
+docker = ["--custom-flag"]
+
+[[commands]]
+name = "git"
+subcommands = ["status", "push"]
+running_gif = "gifs/git.gif"
+
+[[commands]]
+name = "docker"
+subcommands = ["build"]
+running_gif = "gifs/docker_build.gif"
+
+[[commands]]
+name = "docker"
+subcommands = ["exec"]
+passthrough = true
+
+[[commands]]
+name = "kubectl"
+subcommands = ["apply"]
+running_gif = "gifs/k8s.gif"
+
+[[commands]]
+name = "make"
+subcommands = ["test"]
+running_gif = "gifs/make_test.gif"
+
+[[commands]]
+name = "terraform"
+subcommands = ["plan"]
+running_gif = "gifs/tf.gif"
+
+[[commands]]
+name = "npm"
+subcommands = ["test"]
+running_gif = "gifs/npm.gif"
+
+[[commands]]
+name = "pnpm"
+subcommands = ["build"]
+running_gif = "gifs/pnpm.gif"
+
+[[commands]]
+name = "yarn"
+subcommands = ["build"]
+running_gif = "gifs/yarn.gif"
+
+[[commands]]
+name = "mycli"
+subcommands = ["deploy"]
+running_gif = "gifs/deploy.gif"
+
+[[commands]]
+name = "rulecli"
+subcommands = ["run"]
+global_value_flags = ["-p", "--profile"]
+running_gif = "gifs/rulecli.gif"
+
+[[commands]]
+name = "widecli"
+global_value_flags = ["--workspace"]
+running_gif = "gifs/wide.gif"
+
+[[commands]]
+name = "widecli"
+subcommands = ["deploy"]
+running_gif = "gifs/wide_deploy.gif"
+`
+	cfg, err := Parse([]byte(raw), "/cfg")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	tests := []struct {
+		name            string
+		cmd             string
+		args            []string
+		wantMatched     bool
+		wantPassthrough bool
+		wantRunningGIF  string
+	}{
+		{
+			name:           "git -C path status",
+			cmd:            "git",
+			args:           []string{"-C", "/path/to/repo", "status"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/git.gif",
+		},
+		{
+			name:           "git attached -C/path status",
+			cmd:            "git",
+			args:           []string{"-C/path/to/repo", "status"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/git.gif",
+		},
+		{
+			name:           "git bundled short flags -pC path status",
+			cmd:            "git",
+			args:           []string{"-pC", "/path/to/repo", "status"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/git.gif",
+		},
+		{
+			name:           "git multiple global value and inline flags",
+			cmd:            "git",
+			args:           []string{"--no-pager", "-c", "core.autocrlf=false", "--git-dir", "/tmp/.git", "--work-tree=/tmp/wt", "push"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/git.gif",
+		},
+		{
+			name:        "git dangling value flag does not panic or match",
+			cmd:         "git",
+			args:        []string{"-C"},
+			wantMatched: false,
+		},
+		{
+			name:        "git double dash stops subcommand scan",
+			cmd:         "git",
+			args:        []string{"-C", "/repo", "--", "status"},
+			wantMatched: false,
+		},
+		{
+			name:           "docker --context prod build",
+			cmd:            "docker",
+			args:           []string{"--context", "prod", "build", "."},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/docker_build.gif",
+		},
+		{
+			name:           "docker inline --context=prod build",
+			cmd:            "docker",
+			args:           []string{"--context=prod", "build", "."},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/docker_build.gif",
+		},
+		{
+			name:            "docker -H host -c prod exec triggers passthrough",
+			cmd:             "docker",
+			args:            []string{"-H", "tcp://127.0.0.1:2375", "-c", "prod", "exec", "-it", "app", "bash"},
+			wantMatched:     true,
+			wantPassthrough: true,
+		},
+		{
+			name:           "docker top-level custom flag extends built-ins",
+			cmd:            "docker",
+			args:           []string{"--context", "prod", "--custom-flag", "val", "build", "."},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/docker_build.gif",
+		},
+		{
+			name:           "kubectl -n prod --context gke apply",
+			cmd:            "kubectl",
+			args:           []string{"-n", "prod", "--context", "gke", "apply", "-f", "deploy.yaml"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/k8s.gif",
+		},
+		{
+			name:           "make -C subdir -f Makefile.ci test",
+			cmd:            "make",
+			args:           []string{"-C", "./subdir", "-f", "Makefile.ci", "test"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/make_test.gif",
+		},
+		{
+			name:           "make optional-arg -j does not swallow target",
+			cmd:            "make",
+			args:           []string{"-j", "test"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/make_test.gif",
+		},
+		{
+			name:           "terraform -chdir ./infra plan",
+			cmd:            "terraform",
+			args:           []string{"-chdir", "./infra", "plan"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/tf.gif",
+		},
+		{
+			name:           "terraform -chdir=./infra plan",
+			cmd:            "terraform",
+			args:           []string{"-chdir=./infra", "plan"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/tf.gif",
+		},
+		{
+			name:           "npm --prefix ./web test",
+			cmd:            "npm",
+			args:           []string{"--prefix", "./web", "test"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/npm.gif",
+		},
+		{
+			name:           "pnpm -C ./apps/web build",
+			cmd:            "pnpm",
+			args:           []string{"-C", "./apps/web", "build"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/pnpm.gif",
+		},
+		{
+			name:           "yarn --cwd ./web build",
+			cmd:            "yarn",
+			args:           []string{"--cwd", "./web", "build"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/yarn.gif",
+		},
+		{
+			name:           "custom top-level global_value_flags matches deploy",
+			cmd:            "mycli",
+			args:           []string{"-e", "prod", "--config", "app.yaml", "deploy"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/deploy.gif",
+		},
+		{
+			name:        "custom top-level global_value_flags does not match unrelated subcommand",
+			cmd:         "mycli",
+			args:        []string{"--env", "prod", "version"},
+			wantMatched: false,
+		},
+		{
+			name:           "per-rule global_value_flags on subcommand rule",
+			cmd:            "rulecli",
+			args:           []string{"--profile", "staging", "run"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/rulecli.gif",
+		},
+		{
+			name:           "command-wide global_value_flags propagates to subcommand rule",
+			cmd:            "widecli",
+			args:           []string{"--workspace", "prod", "deploy"},
+			wantMatched:    true,
+			wantRunningGIF: "/cfg/gifs/wide_deploy.gif",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			res := cfg.Resolve(tc.cmd, tc.args)
+			if res.Matched != tc.wantMatched {
+				t.Errorf("Resolve(%q, %v).Matched = %v, want %v", tc.cmd, tc.args, res.Matched, tc.wantMatched)
+			}
+			if res.Passthrough != tc.wantPassthrough {
+				t.Errorf("Resolve(%q, %v).Passthrough = %v, want %v", tc.cmd, tc.args, res.Passthrough, tc.wantPassthrough)
+			}
+			if tc.wantRunningGIF != "" && res.RunningGIF != tc.wantRunningGIF {
+				t.Errorf("Resolve(%q, %v).RunningGIF = %q, want %q", tc.cmd, tc.args, res.RunningGIF, tc.wantRunningGIF)
+			}
+		})
+	}
+
+	// Validation errors for malformed global_value_flags.
+	invalidConfigs := []string{
+		"[global_value_flags]\nmycli = [\"context\"]\n",
+		"[global_value_flags]\nmycli = [\"-\"]\n",
+		"[global_value_flags]\nmycli = [\"--\"]\n",
+		"[global_value_flags]\nmycli = [\"--context=prod\"]\n",
+		"[global_value_flags]\nmycli = [\"--foo bar\"]\n",
+		"[global_value_flags]\n\"\" = [\"-c\"]\n",
+		"[[commands]]\nname = \"mycli\"\nglobal_value_flags = [\"bad\"]\n",
+	}
+	for _, bad := range invalidConfigs {
+		if _, err := Parse([]byte(bad), ""); err == nil {
+			t.Errorf("expected Parse error for invalid global_value_flags config:\n%s", bad)
+		}
+	}
+}
