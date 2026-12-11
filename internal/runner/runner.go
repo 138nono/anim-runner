@@ -123,7 +123,19 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 		notifyCfg.Protocol = terminal.NotifyOff
 	}
 
+	var managedStdin *os.File
+	if opts.IO.Stdin == nil {
+		if terminal.IsTerminal(stdinFD) {
+			managedStdin = os.Stdin
+		}
+	} else if f, ok := opts.IO.Stdin.(*os.File); ok && f != nil {
+		if f != os.Stdin || terminal.IsTerminal(f.Fd()) {
+			managedStdin = f
+		}
+	}
+
 	return RunManagedResult(ctx, opts.Command, opts.Args, ManagedConfig{
+		Stdin:      managedStdin,
 		Out:        out,
 		WarnOut:    warnOut,
 		TTYFD:      stdoutFD,

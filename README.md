@@ -97,13 +97,13 @@ eval "$(./bin/anim-runner init bash --bin "$PWD/bin/anim-runner")"
 ```
 
 ※ デフォルトのフック対象は `go`（`build` / `test` / `vet`）と `docker`（`build`）です。`config.toml` の `[[commands]]` に新しいコマンド名を追加した場合は、シェルを再読み込み（`eval "$(anim-runner init ...)"` を再実行）してください。  
-※ Managed Mode では標準入力を子プロセスへ転送しないため、入力待ちを伴うコマンド・サブコマンドは `passthrough_commands` / `passthrough = true` に登録するか、`ANIM_RUNNER_DISABLE=1 <command>`（または単発実行の `--no-anim`）で素通し実行してください。
+※ Managed Mode では `y/N` 確認やパスワード入力などの対話プロンプトを安全に PTY へ転送します。全画面 TUI や対話シェル（`vim` / `less` / `docker exec -it` 等）は `passthrough_commands` / `passthrough = true` に登録するか、`ANIM_RUNNER_DISABLE=1 <command>`（または単発実行の `--no-anim`）で素通し実行してください。
 
 ### 4. 設定ファイル（`config.toml`）・ログ検知・オプトイン通知
 
 XDG Base Directory 準拠で `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_HOME` があれば優先）を読み込みます。設定ファイルがなくてもデフォルト設定と同梱 GIF でそのまま動作します。
 
-- **コマンド別設定（`[[commands]]`）**: コマンド・サブコマンドごとにレンダラー、GIF、高さ、長時間閾値、通知設定、パススルー設定を上書きできます。
+- **コマンド別設定（`[[commands]]`）**: コマンド・サブコマンドごとにレンダラー、GIF、高さ、長時間閾値、通知設定、パススルー設定を上書きできます。`git -C /path status` や `docker --context prod build` のように値を取るグローバルフラグが前にある場合も主要 CLI は自動判定し、独自 CLI 向けには `[global_value_flags]` / `global_value_flags` で追加定義できます。
 - **ログキーワード検知（`[[log_rules]]` / `[[commands.log_rules]]`）**: ログ出力（ANSI カラー除去後）に部分文字列や正規表現が一致した瞬間に、アニメーション・ラベルを動的に切り替えられます。
 - **オプトイン端末通知**: `notify = true`、`notify_protocol = "auto"|"bell"|"osc9"|"osc99"|"off"`、`notify_min_duration_ms`、`notify_on_long_running = true` およびルール単位の `notify = true` で通知を設定できます（デフォルト OFF。Windows Terminal や tmux / VS Code 統合端末などの不明・非対応環境では `auto` が安全な `bell` へフォールバックし、Passthrough Mode では一切通知しません）。
 

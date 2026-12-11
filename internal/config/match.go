@@ -86,7 +86,7 @@ func (c *Config) Resolve(command string, args []string) Resolved {
 		}
 	}
 
-	subcmd := firstNonFlagArg(args)
+	baseFlags := baseValueFlagsForCommand(cmdBase, c.GlobalValueFlags)
 
 	// Pass 1: command-wide rules (no subcommands filter).
 	for _, rule := range c.Commands {
@@ -95,20 +95,26 @@ func (c *Config) Resolve(command string, args []string) Resolved {
 		}
 		res.Matched = true
 		c.applyRule(&res, rule)
+		if len(rule.GlobalValueFlags) > 0 {
+			baseFlags = mergeValueFlags(baseFlags, rule.GlobalValueFlags)
+		}
 	}
 
 	// Pass 2: subcommand-specific rules (override command-wide rules).
-	if subcmd != "" {
-		for _, rule := range c.Commands {
-			if normalizeCommandName(rule.Name) != cmdBase || len(rule.Subcommands) == 0 {
-				continue
-			}
-			if !containsFold(rule.Subcommands, subcmd) {
-				continue
-			}
-			res.Matched = true
-			c.applyRule(&res, rule)
+	baseSubcmd := extractSubcommand(args, baseFlags)
+	for _, rule := range c.Commands {
+		if normalizeCommandName(rule.Name) != cmdBase || len(rule.Subcommands) == 0 {
+			continue
 		}
+		subcmd := baseSubcmd
+		if len(rule.GlobalValueFlags) > 0 {
+			subcmd = extractSubcommand(args, mergeValueFlags(baseFlags, rule.GlobalValueFlags))
+		}
+		if subcmd == "" || !containsFold(rule.Subcommands, subcmd) {
+			continue
+		}
+		res.Matched = true
+		c.applyRule(&res, rule)
 	}
 
 	return res
@@ -237,19 +243,6 @@ func normalizeCommandName(cmd string) string {
 		return ""
 	}
 	return filepath.Base(trimmed)
-}
-
-func firstNonFlagArg(args []string) string {
-	for _, arg := range args {
-		if arg == "--" {
-			return ""
-		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		return arg
-	}
-	return ""
 }
 
 func containsFold(items []string, target string) bool {

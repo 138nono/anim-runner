@@ -92,15 +92,16 @@ $ go test -v ./...
 1. **Managed Mode（制御実行）**
    * 端末（TTY）接続時かつ非対話・アニメーション対象コマンド実行時に選択する。
    * 子プロセスを **PTY（疑似端末）** 上で起動し、子プロセス側のカラー出力や進捗表示を維持しながら出力をリアルタイムに上部へ流し、最下部へ GIF アニメーションとステータスを描画する。
-   * `SIGWINCH` によるウィンドウリサイズを PTY と描画領域の双方へ同期し、`SIGINT` / `SIGTERM` を子プロセスグループへ転送する。
+   * フォアグラウンド TTY 接続時は、親の `os.Stdin` を非カノニカル・エコー無効モード（`ISIG` / `OPOST` は維持）へ切り替えたうえでキャンセル可能な `poll` ループ経由で PTY へ安全に転送し、実行途中の `y/N` プロンプトやパスワード入力（エコー制御は子側 PTY に委譲）に対応する。子プロセス終了・`SIGINT`/`SIGTERM` 中断・`SIGTSTP` 停止時は必ず元の端末設定（termios）とカーソル状態を復旧し、`SIGCONT`（`fg`）で再適用する。
+   * `SIGWINCH` によるウィンドウリサイズを PTY と描画領域の双方へ同期し、`SIGINT` / `SIGTERM` / `SIGQUIT` / `SIGHUP` を子プロセスグループへ転送する。`SIGTSTP` 受信時は子を `SIGSTOP` で一時停止しつつ自身も停止し、`SIGCONT` で子プロセスグループを再開する。
    * Renderer 側の初期化・描画でエラーが発生した場合は子プロセスの実行を妨げず、Passthrough Mode へフォールバックまたは描画のみ停止して実行を継続する。
 2. **Passthrough Mode（素通し実行）**
    * 非 TTY 環境（標準入力・標準出力・標準エラーのいずれかがパイプ・リダイレクトされている場合、CI 環境、エディタ裏実行等）、`TERM=dumb`、対話型コマンド・標準入力待ち受けコマンド、または明示的な無効化フラグ指定時に選択する。
    * アニメーション描画・PTY 制御を一切行わず、`os/exec` で標準入出力（`Stdin` / `Stdout` / `Stderr`）をそのまま接続して実行する。
 
-> **既知の制約（Managed Mode）**:
-> * TTY 接続中に子プロセスが対話的な入力プロンプトを出した場合、現在の Managed Mode では親の `os.Stdin` を PTY へ転送しないため入力待ちとなる。対話的なコマンド・サブコマンドは `passthrough_commands`・`passthrough = true`・`--no-anim` で Passthrough Mode とすること。
-> * `config.toml` のサブコマンド判定は先頭の非フラグ引数を対象とする（値を取るグローバルフラグをサブコマンド前に置く場合は単発実行モードやルール調整で対応する）。
+> **運用上の補足（Managed Mode / サブコマンド判定）**:
+> * Managed Mode でも `y/N` 確認やパスワード入力等の簡易な対話プロンプトは PTY へ転送されるが、`vim` / `less` / `htop` / `docker exec -it` のような全画面 TUI や長時間対話シェルは引き続き `passthrough_commands`・`passthrough = true`・`--no-anim` で Passthrough Mode とすること。
+> * `config.toml` のサブコマンド判定は、主要 CLI（`git` / `docker` / `kubectl` / `helm` / `make` / `npm` / `pnpm` / `yarn` / `cargo` / `terraform` 等）の値を取るグローバルフラグ（例: `git -C /path status`、`docker --context prod build`）を自動認識してスキップする。独自 CLI や追加フラグはトップレベルの `[global_value_flags]` または `[[commands]]` の `global_value_flags` で定義できる。
 
 ---
 

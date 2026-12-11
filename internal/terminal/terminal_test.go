@@ -238,3 +238,45 @@ func TestFooterRegion_SingleWriteRenderAndCleanupSequence(t *testing.T) {
 		t.Errorf("Restore did not emit cleanupSeq and ShowCursor: %q", restored)
 	}
 }
+
+func TestFooterRegion_SuspendAndResume(t *testing.T) {
+	const cleanup = "\x1b_Ga=d,d=I,i=19991,q=2\x1b\\"
+	var buf bytes.Buffer
+	fr := NewFooterRegion(&buf, 80)
+	fr.SetCleanupSequence(cleanup)
+	_ = fr.Start()
+	fr.RenderFooter([]string{"  FRAME1"})
+
+	beforeSuspend := buf.Len()
+	fr.Suspend()
+	suspended := buf.String()[beforeSuspend:]
+	if !strings.Contains(suspended, cleanup) || !strings.Contains(suspended, ResetAttrs+ShowCursor) {
+		t.Errorf("Suspend() did not emit cleanupSeq and ResetAttrs+ShowCursor: %q", suspended)
+	}
+
+	// RenderFooter while suspended must be ignored (no output written).
+	beforeRender := buf.Len()
+	fr.RenderFooter([]string{"  FRAME2"})
+	if buf.Len() != beforeRender {
+		t.Errorf("RenderFooter wrote %d bytes while suspended, want 0", buf.Len()-beforeRender)
+	}
+
+	// WriteOutput while suspended must not redraw the footer.
+	beforeWrite := buf.Len()
+	if err := fr.WriteOutput([]byte("log while suspended\n")); err != nil {
+		t.Fatalf("WriteOutput while suspended error = %v", err)
+	}
+	if strings.Contains(buf.String()[beforeWrite:], "FRAME2") {
+		t.Errorf("WriteOutput redrew footer while suspended")
+	}
+
+	// Resume must re-hide cursor and draw the latest footer lines.
+	beforeResume := buf.Len()
+	fr.Resume()
+	resumed := buf.String()[beforeResume:]
+	if !strings.Contains(resumed, HideCursor) || !strings.Contains(resumed, "  FRAME2") {
+		t.Errorf("Resume() did not re-hide cursor and redraw latest footer: %q", resumed)
+	}
+
+	fr.Finish([]string{"  DONE"})
+}

@@ -25,6 +25,7 @@ type FooterRegion struct {
 	out               io.Writer
 	width             int
 	active            bool
+	suspended         bool
 	restored          bool
 	renderDisabled    bool
 	drawnLines        int
@@ -64,6 +65,25 @@ func (f *FooterRegion) Start() error {
 	return nil
 }
 
+// Suspend clears the active footer, restores ANSI attributes and cursor
+// visibility, and pauses footer drawing until Resume is called (e.g. on SIGTSTP).
+func (f *FooterRegion) Suspend() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if !f.active || f.restored || f.suspended {
+		return
+	}
+	f.suspended = true
+	var buf bytes.Buffer
+	if !f.renderDisabled {
+		f.appendClearLocked(&buf, true)
+	}
+	buf.WriteString(ResetAttrs + ShowCursor)
+	_, _ = f.out.Write(buf.Bytes())
+	f.drawnLines = 0
+}
+
 // Resume re-hides the cursor and redraws the footer cleanly after SIGCONT.
 func (f *FooterRegion) Resume() {
 	f.mu.Lock()
@@ -72,6 +92,7 @@ func (f *FooterRegion) Resume() {
 	if !f.active || f.restored || f.renderDisabled {
 		return
 	}
+	f.suspended = false
 	var buf bytes.Buffer
 	buf.WriteString(HideCursor)
 	f.drawnLines = 0
@@ -185,7 +206,7 @@ func (f *FooterRegion) RenderFooter(lines []string) {
 	defer f.mu.Unlock()
 
 	f.footerLines = append(f.footerLines[:0], lines...)
-	if f.renderDisabled || !f.active {
+	if f.renderDisabled || !f.active || f.suspended {
 		return
 	}
 
@@ -245,6 +266,7 @@ func (f *FooterRegion) Finish(finalLines []string) {
 
 	f.drawnLines = 0
 	f.active = false
+	f.suspended = false
 	f.restored = true
 }
 
@@ -267,6 +289,7 @@ func (f *FooterRegion) Restore() {
 	}
 	f.drawnLines = 0
 	f.active = false
+	f.suspended = false
 	f.restored = true
 }
 
@@ -291,6 +314,9 @@ func (f *FooterRegion) appendPendingLocked(b []byte) error {
 }
 
 func (f *FooterRegion) maybeDrawActiveLocked() {
+	if f.suspended {
+		return
+	}
 	if f.minRedrawInterval > 0 && !f.lastDraw.IsZero() && time.Since(f.lastDraw) < f.minRedrawInterval {
 		return
 	}

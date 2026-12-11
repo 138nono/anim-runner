@@ -6,6 +6,12 @@
 # 対話型コマンドなど、常にアニメーションせず素通しするコマンド名
 passthrough_commands = ["vim", "nvim", "less", "ssh"]
 
+# サブコマンドの前に置かれ、次の引数を値として消費するグローバルフラグの追加定義（任意）
+# git (-C, -c, --git-dir 等) や docker (--context, -H 等) などの主要 CLI は組み込み対応済みです。
+# [global_value_flags]
+# mycli = ["-e", "--env", "--config"]
+# docker = ["--my-custom-flag"]
+
 [default]
 # 描画バックエンド: "auto"（自動判定） | "halfblock" | "sixel" | "kitty"
 # Windows Terminal (v1.22+) + WSL2 で高精細な Sixel 描画を使う場合は "sixel" を指定できます
