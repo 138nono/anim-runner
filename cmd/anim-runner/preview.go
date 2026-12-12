@@ -186,6 +186,13 @@ func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitIn
 		}
 	}()
 
+	var outGuard *terminal.OutputGuard
+	if hasTTY {
+		outGuard = terminal.NewOutputGuard(ttyFD)
+		_ = outGuard.Enable()
+		defer outGuard.Restore()
+	}
+
 	footer := terminal.NewFooterRegion(stdout, termW)
 	if len(items) > 0 {
 		footer.SetCleanupSequence(items[0].anim.CleanupSequence())

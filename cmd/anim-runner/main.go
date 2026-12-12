@@ -88,7 +88,7 @@ func parseCLI(args []string, stderr io.Writer) (cliConfig, error) {
 	fs.Usage = func() {
 		_, _ = fmt.Fprintln(stderr, "Usage:")
 		_, _ = fmt.Fprintln(stderr, "  anim-runner [flags] -- <command> [args...]")
-		_, _ = fmt.Fprintln(stderr, "  anim-runner init <bash|zsh> [--config <path>] [--bin <path>]")
+		_, _ = fmt.Fprintln(stderr, "  anim-runner init <bash|zsh|powershell> [--config <path>] [--bin <path>]")
 		_, _ = fmt.Fprintln(stderr, "  anim-runner preview [--state <all|running|long_running|success|failure>] [--renderer <auto|halfblock|sixel|kitty>] [--gif <path> | --config <path>] [--height <rows>] [--duration <dur>]")
 		fs.PrintDefaults()
 	}
@@ -157,7 +157,7 @@ func runInitSubcommand(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&configPath, "config", "", "path to config.toml")
 	fs.StringVar(&binPath, "bin", "anim-runner", "anim-runner binary name or path used in hooks")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "Usage: anim-runner init <bash|zsh> [--config <path>] [--bin <path>]")
+		_, _ = fmt.Fprintln(stderr, "Usage: anim-runner init <bash|zsh|powershell> [--config <path>] [--bin <path>]")
 		fs.PrintDefaults()
 	}
 
@@ -177,7 +177,7 @@ func runInitSubcommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if shellArg == "" {
 		fs.Usage()
-		_, _ = fmt.Fprintln(stderr, "anim-runner init: missing shell argument (bash or zsh)")
+		_, _ = fmt.Fprintln(stderr, "anim-runner init: missing shell argument (bash, zsh, or powershell)")
 		return 2
 	}
 
@@ -197,7 +197,7 @@ func runInitSubcommand(args []string, stdout, stderr io.Writer) int {
 		}
 		configPath = absCfg
 	}
-	if trimmed := strings.TrimSpace(binPath); trimmed != "" && strings.ContainsRune(trimmed, os.PathSeparator) {
+	if trimmed := strings.TrimSpace(binPath); trimmed != "" && (strings.ContainsRune(trimmed, os.PathSeparator) || strings.ContainsRune(trimmed, '/')) {
 		absBin, absErr := filepath.Abs(trimmed)
 		if absErr != nil {
 			_, _ = fmt.Fprintf(stderr, "anim-runner init: resolve bin path: %v\n", absErr)

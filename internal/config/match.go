@@ -2,6 +2,7 @@ package config
 
 import (
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -238,9 +239,25 @@ func mergeTriggerRules(base, overrides []state.TriggerRule) []state.TriggerRule 
 }
 
 func normalizeCommandName(cmd string) string {
+	return normalizeCommandNameForOS(cmd, runtime.GOOS)
+}
+
+func normalizeCommandNameForOS(cmd, goos string) string {
 	trimmed := strings.TrimSpace(cmd)
 	if trimmed == "" {
 		return ""
+	}
+	if goos == "windows" {
+		if idx := strings.LastIndexAny(trimmed, `/\`); idx >= 0 {
+			trimmed = trimmed[idx+1:]
+		}
+		base := strings.ToLower(trimmed)
+		for _, ext := range []string{".exe", ".cmd", ".bat", ".com"} {
+			if strings.HasSuffix(base, ext) && len(base) > len(ext) {
+				return base[:len(base)-len(ext)]
+			}
+		}
+		return base
 	}
 	return filepath.Base(trimmed)
 }
