@@ -13,6 +13,12 @@ func TestParseShell(t *testing.T) {
 	if got, err := ParseShell("ZSH"); err != nil || got != Zsh {
 		t.Fatalf("ParseShell(ZSH) = (%q, %v), want (%q, nil)", got, err, Zsh)
 	}
+	if got, err := ParseShell("PowerShell"); err != nil || got != PowerShell {
+		t.Fatalf("ParseShell(PowerShell) = (%q, %v), want (%q, nil)", got, err, PowerShell)
+	}
+	if got, err := ParseShell("pwsh"); err != nil || got != PowerShell {
+		t.Fatalf("ParseShell(pwsh) = (%q, %v), want (%q, nil)", got, err, PowerShell)
+	}
 	if _, err := ParseShell("fish"); err == nil {
 		t.Fatal("ParseShell(fish) = nil, want error")
 	}
@@ -71,11 +77,48 @@ func TestGenerateInitScript_BashAndZsh(t *testing.T) {
 	}
 }
 
+func TestGenerateInitScript_PowerShell(t *testing.T) {
+	psScript, err := GenerateInitScript(Options{
+		Shell:      PowerShell,
+		Commands:   []string{"go", "docker", "go"},
+		BinaryPath: `C:\Users\O'Brien\bin\anim-runner.exe`,
+		ConfigPath: `C:\Users\O'Brien\.config\anim-runner\config.toml`,
+	})
+	if err != nil {
+		t.Fatalf("GenerateInitScript(powershell) error = %v", err)
+	}
+
+	for _, want := range []string{
+		"# anim-runner powershell shell hooks",
+		"Remove-Item -Path 'Alias:go' -Force -ErrorAction SilentlyContinue",
+		"function global:go {",
+		"function global:docker {",
+		"Get-Command -Name 'go' -CommandType Application",
+		`Get-Command -Name 'C:\Users\O''Brien\bin\anim-runner.exe' -CommandType Application`,
+		"[Console]::IsInputRedirected -or [Console]::IsOutputRedirected -or [Console]::IsErrorRedirected",
+		"$MyInvocation.ExpectingInput",
+		`$__anim_prefix = @('--hook', '--config', 'C:\Users\O''Brien\.config\anim-runner\config.toml', '--', 'go')`,
+		"& $__anim_bin.Source @__anim_prefix @args",
+		"$global:LASTEXITCODE = $__anim_exit",
+		"Remove-Item -Path 'Env:ANIM_RUNNER_ACTIVE'",
+	} {
+		if !strings.Contains(psScript, want) {
+			t.Errorf("powershell script missing %q:\n%s", want, psScript)
+		}
+	}
+
+	if strings.Count(psScript, "function global:go {") != 1 {
+		t.Errorf("duplicate global:go function generated:\n%s", psScript)
+	}
+}
+
 func TestGenerateInitScript_RejectsUnsafeCommandName(t *testing.T) {
-	if _, err := GenerateInitScript(Options{
-		Shell:    Bash,
-		Commands: []string{"go; rm -rf /"},
-	}); err == nil {
-		t.Fatal("expected error for unsafe command name, got nil")
+	for _, sh := range []Shell{Bash, Zsh, PowerShell} {
+		if _, err := GenerateInitScript(Options{
+			Shell:    sh,
+			Commands: []string{"go; rm -rf /"},
+		}); err == nil {
+			t.Fatalf("expected error for unsafe command name on %s, got nil", sh)
+		}
 	}
 }
