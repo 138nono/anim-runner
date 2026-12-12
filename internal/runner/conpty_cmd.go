@@ -1,9 +1,16 @@
 package runner
 
 import (
+	"errors"
+	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf16"
 )
+
+// errUnsafeBatchArg is returned when a .bat/.cmd argument contains characters
+// that cmd.exe cannot safely quote (preventing BatBadBut / CVE-2024-24576).
+var errUnsafeBatchArg = errors.New("unsafe argument for Windows batch script")
 
 // isWindowsBatchFile reports whether path refers to a Windows batch script
 // (.bat or .cmd) that must be launched through cmd.exe rather than directly via
@@ -15,25 +22,74 @@ func isWindowsBatchFile(path string) bool {
 
 // buildWindowsLaunchSpec prepares the application path and full command line
 // for CreateProcessW. Regular executables are launched directly; .bat/.cmd
-// scripts are wrapped via `cmd.exe /d /s /c "..."` so paths and arguments
-// containing spaces or quotes remain intact.
-func buildWindowsLaunchSpec(resolvedPath string, args []string, comSpec string) (appName, cmdLine string) {
-	fullArgs := make([]string, 0, 1+len(args))
-	fullArgs = append(fullArgs, resolvedPath)
-	fullArgs = append(fullArgs, args...)
-
+// scripts are wrapped via `cmd.exe /d /s /c "..."` with strict cmd.exe
+// metacharacter quoting and rejection of unquotable characters.
+func buildWindowsLaunchSpec(resolvedPath string, args []string, comSpec string) (appName, cmdLine string, err error) {
 	if !isWindowsBatchFile(resolvedPath) {
-		return resolvedPath, composeWindowsCommandLine(fullArgs)
+		fullArgs := make([]string, 0, 1+len(args))
+		fullArgs = append(fullArgs, resolvedPath)
+		fullArgs = append(fullArgs, args...)
+		return resolvedPath, composeWindowsCommandLine(fullArgs), nil
+	}
+
+	quotedPath, err := escapeWindowsBatchArg(resolvedPath)
+	if err != nil {
+		return "", "", fmt.Errorf("batch path: %w", err)
+	}
+	parts := make([]string, 0, 1+len(args))
+	parts = append(parts, quotedPath)
+	for _, arg := range args {
+		q, qerr := escapeWindowsBatchArg(arg)
+		if qerr != nil {
+			return "", "", qerr
+		}
+		parts = append(parts, q)
 	}
 
 	shellPath := strings.TrimSpace(comSpec)
 	if shellPath == "" {
 		shellPath = "cmd.exe"
 	}
-	inner := composeWindowsCommandLine(fullArgs)
-	// With `/s`, cmd.exe strips only the outermost pair of quotes around the
-	// command string while preserving all inner quoting.
-	return shellPath, escapeWindowsArg(shellPath) + ` /d /s /c "` + inner + `"`
+	inner := strings.Join(parts, " ")
+	// With `/d /s /c`, cmd.exe disables AutoRun and strips only the outermost
+	// pair of quotes around the command string while preserving inner quoting.
+	return shellPath, escapeWindowsArg(shellPath) + ` /d /s /c "` + inner + `"`, nil
+}
+
+// escapeWindowsBatchArg safely quotes an argument destined for `cmd.exe /d /s /c`.
+// Characters that break out of cmd.exe quoting or trigger environment expansion
+// (`"`, `%`, `\r`, `\n`, `\x00`) are rejected outright (BatBadBut mitigation),
+// while shell metacharacters (`&`, `|`, `<`, `>`, `(`, `)`, `^`, `!`, `;`, `,`, `=`)
+// and whitespace are enclosed in double quotes.
+func escapeWindowsBatchArg(s string) (string, error) {
+	if strings.ContainsAny(s, "\r\n\x00") {
+		return "", fmt.Errorf("%w: contains control newline or NUL", errUnsafeBatchArg)
+	}
+	if strings.ContainsAny(s, `"%`) {
+		return "", fmt.Errorf("%w: contains '\"' or '%%' which cannot be safely passed to cmd.exe", errUnsafeBatchArg)
+	}
+	if len(s) == 0 {
+		return `""`, nil
+	}
+	if !strings.ContainsAny(s, " \t&|<>()^!;=,") {
+		return s, nil
+	}
+
+	// Double any trailing backslashes so a closing `"` is not escaped when the
+	// batch script forwards the argument to a C runtime executable.
+	trailingSlashes := 0
+	for i := len(s) - 1; i >= 0 && s[i] == '\\'; i-- {
+		trailingSlashes++
+	}
+	var sb strings.Builder
+	sb.Grow(len(s) + trailingSlashes + 2)
+	sb.WriteByte('"')
+	sb.WriteString(s)
+	for i := 0; i < trailingSlashes; i++ {
+		sb.WriteByte('\\')
+	}
+	sb.WriteByte('"')
+	return sb.String(), nil
 }
 
 // composeWindowsCommandLine escapes and joins argv using standard Win32
@@ -95,9 +151,9 @@ func escapeWindowsArg(s string) string {
 	return sb.String()
 }
 
-// buildWindowsEnvBlock builds a double-NUL-terminated UTF-16 environment block
-// suitable for CreateProcessW with CREATE_UNICODE_ENVIRONMENT, ensuring
-// ANIM_RUNNER_ACTIVE=1 is present without duplicate keys (case-insensitive).
+// buildWindowsEnvBlock builds a double-NUL-terminated, Win32-sorted UTF-16
+// environment block suitable for CreateProcessW with CREATE_UNICODE_ENVIRONMENT,
+// ensuring ANIM_RUNNER_ACTIVE=1 is present without duplicate keys (case-insensitive).
 func buildWindowsEnvBlock(baseEnv []string) []uint16 {
 	entries := make([]string, 0, len(baseEnv)+1)
 	foundActive := false
@@ -118,6 +174,20 @@ func buildWindowsEnvBlock(baseEnv []string) []uint16 {
 		entries = append(entries, "ANIM_RUNNER_ACTIVE=1")
 	}
 
+	// Per Win32 CreateProcessW documentation, environment blocks must be sorted
+	// case-insensitively by variable name, with hidden drive entries (`=C:=...`)
+	// ordered first.
+	sort.SliceStable(entries, func(i, j int) bool {
+		ki := windowsEnvKey(entries[i])
+		kj := windowsEnvKey(entries[j])
+		hi := strings.HasPrefix(entries[i], "=")
+		hj := strings.HasPrefix(entries[j], "=")
+		if hi != hj {
+			return hi
+		}
+		return ki < kj
+	})
+
 	totalRunes := 1 // trailing NUL terminator
 	for _, e := range entries {
 		totalRunes += len(e) + 1
@@ -129,4 +199,15 @@ func buildWindowsEnvBlock(baseEnv []string) []uint16 {
 	}
 	block = append(block, 0)
 	return block
+}
+
+func windowsEnvKey(entry string) string {
+	start := 0
+	if strings.HasPrefix(entry, "=") {
+		start = 1
+	}
+	if eq := strings.IndexByte(entry[start:], '='); eq >= 0 {
+		return strings.ToUpper(entry[:start+eq])
+	}
+	return strings.ToUpper(entry)
 }

@@ -92,6 +92,8 @@ eval "$(anim-runner init zsh)"
 
 ```powershell
 # PowerShell ($PROFILE) の場合（`pwsh` / Windows PowerShell 5.1 両対応）
+# ※ Windows PowerShell 5.1 で日本語等の非 ASCII パスを含む場合は、事前に
+#    `[Console]::OutputEncoding = [Text.Encoding]::UTF8` を設定してください
 anim-runner init powershell | Out-String | Invoke-Expression
 ```
 

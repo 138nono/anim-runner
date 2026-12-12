@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -18,8 +19,10 @@ import (
 )
 
 const (
-	windowsResizePollInterval = 100 * time.Millisecond
-	windowsPTYDrainTimeout    = 250 * time.Millisecond
+	windowsResizePollInterval  = 100 * time.Millisecond
+	windowsPTYDrainIdleTimeout = 250 * time.Millisecond
+	windowsPTYDrainMaxTimeout  = 2 * time.Second
+	windowsPTYDrainPollTick    = 25 * time.Millisecond
 )
 
 // RunManagedResult runs the command inside a Windows ConPTY while rendering
@@ -60,14 +63,27 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 		footerRows = maxR + 2
 	}
 
-	proc, err := startConPTY(command, args, computeConPTYCoord(termW, termH, footerRows))
+	initialCoord := computeConPTYCoord(termW, termH, footerRows)
+	proc, err := startConPTY(command, args, initialCoord)
 	if err != nil {
 		if outGuard != nil {
 			outGuard.Restore()
 		}
+		// Never fall back to Passthrough when rejecting unsafe .bat/.cmd arguments
+		// (BatBadBut mitigation): fail explicitly instead of bypassing validation.
+		if errors.Is(err, errUnsafeBatchArg) {
+			_, _ = fmt.Fprintf(resolveWarnOut(cfg.WarnOut, fallbackIO.Stderr), "anim-runner: %v\n", err)
+			return ExitInfo{Code: 1}
+		}
 		return RunPassthroughResult(ctx, command, args, fallbackIO)
 	}
 	defer proc.Close()
+
+	// Register signal handling before mutating console input/cursor state so an
+	// early Ctrl+C still triggers clean terminal restoration.
+	sigCh := make(chan os.Signal, 4)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
 
 	footer := terminal.NewFooterRegion(out, termW)
 	footer.SetCleanupSequence(cfg.Anims.cleanupSequence())
@@ -102,13 +118,15 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	var interrupted atomic.Bool
 	var childExited atomic.Bool
 	var ctrlCCount atomic.Int32
-	sigCh := make(chan os.Signal, 4)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	interruptCh := make(chan struct{})
 	var interruptOnce sync.Once
 
 	sigDone := make(chan struct{})
 	var wg sync.WaitGroup
+
+	filter := newConPTYOutputFilter(int(initialCoord.Y), func() {
+		_, _ = proc.WriteInput([]byte("\x1b[1;1R"))
+	})
 
 	// Signal and context cancellation goroutine.
 	wg.Add(1)
@@ -163,7 +181,10 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 					if w != prevW || h != prevH {
 						prevW, prevH = w, h
 						footer.SetWidth(w)
-						_ = proc.Resize(computeConPTYCoord(w, h, footerRows))
+						newCoord := computeConPTYCoord(w, h, footerRows)
+						if proc.Resize(newCoord) == nil {
+							filter.SetRows(int(newCoord.Y))
+						}
 					}
 				case <-sigDone:
 					return
@@ -184,19 +205,19 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	triggerCh := make(chan struct{}, 1)
 
 	// ConPTY output reader goroutine with VT normalization filter.
+	var lastOutputNano atomic.Int64
+	lastOutputNano.Store(time.Now().UnixNano())
 	readDone := make(chan struct{})
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		defer close(readDone)
 
-		filter := newConPTYOutputFilter(func() {
-			_, _ = proc.WriteInput([]byte("\x1b[1;1R"))
-		})
 		buf := make([]byte, 4096)
 		for {
 			n, rerr := proc.Read(buf)
 			if n > 0 {
+				lastOutputNano.Store(time.Now().UnixNano())
 				cleaned := filter.Filter(buf[:n])
 				if len(cleaned) > 0 {
 					if logMatcher != nil && logMatcher.Feed(cleaned) {
@@ -209,7 +230,15 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 				}
 			}
 			if rerr != nil {
-				_ = filter.Flush()
+				if flushed := filter.Flush(); len(flushed) > 0 {
+					if logMatcher != nil && logMatcher.Feed(flushed) {
+						select {
+						case triggerCh <- struct{}{}:
+						default:
+						}
+					}
+					_ = footer.WriteOutput(flushed)
+				}
 				if logMatcher != nil && logMatcher.Flush() {
 					select {
 					case triggerCh <- struct{}{}:
@@ -243,27 +272,29 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	}
 	exitInfo := ExitInfo{Code: exitCode}
 
-	// Stop forwarding stdin and restore console input mode immediately after
-	// child exit so keystrokes are never eaten during completion display.
+	// Close the ConPTY input pipe first so any blocked WriteInput unblocks
+	// immediately, then stop stdin forwarding and restore console input mode.
+	proc.CloseInput()
 	stdinFwd.Stop()
 	stdinGuard.Close()
-	proc.CloseInput()
 
 	// Close the pseudo console while the output reader is still active so ConPTY
-	// flushes buffered output and closes outRead cleanly without deadlocking.
+	// flushes buffered output cleanly. Wait using an idle timeout (reset on each
+	// read chunk) capped by a hard maximum so large trailing logs are preserved
+	// while lingering descendant handles cannot hang shutdown.
 	conptyClosed := proc.ClosePseudoConsoleAsync()
+	waitForConPTYDrain(readDone, &lastOutputNano)
+
+	// Guarantee the output reader goroutine exits before wg.Wait().
 	select {
 	case <-readDone:
-	case <-time.After(windowsPTYDrainTimeout):
-		proc.CancelOutputRead()
-		select {
-		case <-readDone:
-		case <-time.After(windowsPTYDrainTimeout):
-		}
+	default:
+		proc.CloseOutput()
+		<-readDone
 	}
 	select {
 	case <-conptyClosed:
-	case <-time.After(windowsPTYDrainTimeout):
+	case <-time.After(windowsPTYDrainIdleTimeout):
 	}
 
 	// Ensure minimum running display time unless interrupted.
@@ -306,4 +337,30 @@ func RunManagedResult(ctx context.Context, command string, args []string, cfg Ma
 	proc.Close()
 
 	return exitInfo
+}
+
+func waitForConPTYDrain(readDone <-chan struct{}, lastOutputNano *atomic.Int64) {
+	now := time.Now()
+	// Anchor idle timer at child exit so a long quiet run still gets a full idle window.
+	if lastOutputNano.Load() < now.UnixNano() {
+		lastOutputNano.Store(now.UnixNano())
+	}
+	hardDeadline := now.Add(windowsPTYDrainMaxTimeout)
+	ticker := time.NewTicker(windowsPTYDrainPollTick)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-readDone:
+			return
+		case t := <-ticker.C:
+			if t.After(hardDeadline) {
+				return
+			}
+			last := time.Unix(0, lastOutputNano.Load())
+			if t.Sub(last) >= windowsPTYDrainIdleTimeout {
+				return
+			}
+		}
+	}
 }

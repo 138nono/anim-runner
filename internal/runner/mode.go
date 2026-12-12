@@ -75,12 +75,17 @@ func SelectMode(in ModeInput) Mode {
 }
 
 func isInteractiveCommand(command string) bool {
-	trimmed := strings.TrimSpace(command)
+	trimmed := strings.TrimRight(strings.TrimSpace(command), `/\`)
 	if idx := strings.LastIndexAny(trimmed, `/\`); idx >= 0 {
 		trimmed = trimmed[idx+1:]
 	}
 	base := strings.ToLower(trimmed)
-	base = strings.TrimSuffix(base, ".exe")
+	for _, ext := range []string{".exe", ".cmd", ".bat", ".com"} {
+		if strings.HasSuffix(base, ext) && len(base) > len(ext) {
+			base = base[:len(base)-len(ext)]
+			break
+		}
+	}
 	_, ok := interactiveCommands[base]
 	return ok
 }
