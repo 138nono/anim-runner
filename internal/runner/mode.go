@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"path/filepath"
 	"strings"
 
 	"github.com/138nono/anim-runner/internal/terminal"
@@ -76,7 +75,12 @@ func SelectMode(in ModeInput) Mode {
 }
 
 func isInteractiveCommand(command string) bool {
-	base := strings.ToLower(filepath.Base(strings.TrimSpace(command)))
+	trimmed := strings.TrimSpace(command)
+	if idx := strings.LastIndexAny(trimmed, `/\`); idx >= 0 {
+		trimmed = trimmed[idx+1:]
+	}
+	base := strings.ToLower(trimmed)
+	base = strings.TrimSuffix(base, ".exe")
 	_, ok := interactiveCommands[base]
 	return ok
 }

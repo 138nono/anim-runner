@@ -54,6 +54,11 @@ func TestSelectMode(t *testing.T) {
 			want: ModePassthrough,
 		},
 		{
+			name: "windows interactive exe chooses passthrough",
+			in:   ModeInput{Command: `C:\Windows\System32\OpenSSH\ssh.EXE`, StdinIsTTY: true, StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: cleanEnv},
+			want: ModePassthrough,
+		},
+		{
 			name: "force passthrough overrides tty",
 			in:   ModeInput{Command: "go", ForcePassthrough: true, StdinIsTTY: true, StdoutIsTTY: true, StderrIsTTY: true, LookupEnv: cleanEnv},
 			want: ModePassthrough,

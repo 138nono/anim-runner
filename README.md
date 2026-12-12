@@ -8,7 +8,7 @@
 - **透過的な実行**: PTY 経由で出力と終了コードをそのまま維持。非 TTY・パイプ・リダイレクト・CI 環境や代表的な対話型コマンド（`vim` / `ssh` / `less` 等）では自動的に素通し（Passthrough Mode）へフォールバックします。
 - **同梱 GIF & カスタム GIF 対応**: オリジナルのドット絵 GIF（`running` / `long_running` / `success` / `failure` の 4 ステート）をバイナリに同梱。設定ファイルやフラグで手元の GIF へ差し替え可能です。
 - **マルチレンダラー**: TrueColor ハーフブロック（`halfblock`）、Sixel（`sixel`）、Kitty グラフィックスプロトコル（`kitty`）に対応し、デフォルトの `auto` で自動判定します。
-- **透過シェルフック**: `bash` / `zsh` 向けのフックを生成し、普段どおり `go test` や `docker build` を叩くだけで自動適用できます。
+- **透過シェルフック**: `bash` / `zsh` / `PowerShell` 向けのフックを生成し、普段どおり `go test` や `docker build` を叩くだけで自動適用できます。
 - **ログキーワード検知**: 実行中のログ出力（ANSI カラー除去後）から文字列・正規表現をリアルタイム検知し、アニメーションやラベルを動的に切り替えられます。
 - **オプトイン端末通知**: コマンド完了時・長時間実行到達時・ログ検知時に、端末ベル / OSC 9 / OSC 99 で通知できます（デフォルト OFF）。
 
@@ -18,7 +18,7 @@
 | :--- | :--- | :--- |
 | Linux / WSL2 (Ubuntu 等) | Managed Mode（フル機能） | TrueColor 対応ターミナル推奨（Sixel は Windows Terminal v1.22+ 等で動作） |
 | macOS | Managed Mode（フル機能） | Kitty / WezTerm / iTerm2 / Ghostty 等 |
-| Windows（ネイティブ） | Passthrough Mode | アニメーション描画を行わず安全に子プロセスを素通し実行 |
+| Windows（ネイティブ） | Managed Mode（ConPTY） | Windows 10 1809+ / Windows Terminal 推奨（ConPTY・VT 非対応環境では安全に Passthrough へフォールバック） |
 
 ## インストール
 
@@ -88,6 +88,11 @@ eval "$(anim-runner init bash)"
 
 # ~/.zshrc の場合
 eval "$(anim-runner init zsh)"
+```
+
+```powershell
+# PowerShell ($PROFILE) の場合（`pwsh` / Windows PowerShell 5.1 両対応）
+anim-runner init powershell | Out-String | Invoke-Expression
 ```
 
 ローカルビルドしたバイナリで試す場合は `--bin` で絶対パスを指定できます（`--config` で設定ファイルパスも固定可能です）。

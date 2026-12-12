@@ -714,3 +714,22 @@ running_gif = "gifs/wide_deploy.gif"
 		}
 	}
 }
+
+func TestNormalizeCommandNameForOS_Windows(t *testing.T) {
+	tests := []struct {
+		in   string
+		goos string
+		want string
+	}{
+		{in: `C:\Program Files\Go\bin\go.exe`, goos: "windows", want: "go"},
+		{in: `C:\Program Files\nodejs\NPM.CMD`, goos: "windows", want: "npm"},
+		{in: `tools/build.BAT`, goos: "windows", want: "build"},
+		{in: `go`, goos: "windows", want: "go"},
+		{in: `/usr/local/bin/Go`, goos: "linux", want: "Go"},
+	}
+	for _, tc := range tests {
+		if got := normalizeCommandNameForOS(tc.in, tc.goos); got != tc.want {
+			t.Errorf("normalizeCommandNameForOS(%q, %q) = %q, want %q", tc.in, tc.goos, got, tc.want)
+		}
+	}
+}
