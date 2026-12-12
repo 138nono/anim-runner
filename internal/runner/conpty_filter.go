@@ -29,6 +29,10 @@ const (
 	maxConPTYNewlineCount = 16
 )
 
+// conptyRuneWidth matches Windows Terminal / ConPTY's East Asian Ambiguous width
+// behavior (width 1) even on CP932/CP936/CP949/CP950 Windows locales.
+var conptyRuneWidth = &runewidth.Condition{EastAsianWidth: false}
+
 // conptyOutputFilter normalizes VT escape sequences emitted by Windows ConPTY
 // so that child logs preserve ANSI SGR colors and progress-bar overwrites
 // without clearing terminal scrollback history, hijacking the window title,
@@ -288,7 +292,7 @@ func (f *conptyOutputFilter) writePlainByte(out *bytes.Buffer, b byte) {
 		r, size := utf8.DecodeRune(f.utf8Buf)
 		out.Write(f.utf8Buf[:size])
 		f.hasOutput = true
-		if w := runewidth.RuneWidth(r); w > 0 {
+		if w := conptyRuneWidth.RuneWidth(r); w > 0 {
 			f.curCol += w
 		}
 		f.utf8Buf = f.utf8Buf[size:]

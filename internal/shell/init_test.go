@@ -100,20 +100,38 @@ func TestGenerateInitScript_PowerShell(t *testing.T) {
 		"($MyInvocation.PipelineLength -gt 1)",
 		"$__anim_prefix = @('--hook', '--config', 'C:\\Users\\O\u2019\u2019Brien\\.config\\anim-runner\\config.toml', '--', 'go')",
 		"& $__anim_bin_path @__anim_prefix @args",
-		"Remove-Item -Path 'Env:ANIM_RUNNER_ACTIVE'",
 	} {
 		if !strings.Contains(psScript, want) {
 			t.Errorf("powershell script missing %q:\n%s", want, psScript)
 		}
 	}
 
-	// Trailing LASTEXITCODE assignment would clobber $? to $true (breaking `&&` in PS 7).
-	if strings.Contains(psScript, "$global:LASTEXITCODE = $__anim_exit") {
-		t.Errorf("powershell hook must not assign $global:LASTEXITCODE after native call:\n%s", psScript)
+	// Neither trailing LASTEXITCODE assignment nor a finally block may run after
+	// the native command, as either would clobber $? to $true (breaking `&&` in PS 7).
+	for _, forbidden := range []string{"$global:LASTEXITCODE = $__anim_exit", "Remove-Item -Path 'Env:ANIM_RUNNER_ACTIVE'", "} finally {"} {
+		if strings.Contains(psScript, forbidden) {
+			t.Errorf("powershell hook must not contain %q:\n%s", forbidden, psScript)
+		}
 	}
 
 	if strings.Count(psScript, "function global:go {") != 1 {
 		t.Errorf("duplicate global:go function generated:\n%s", psScript)
+	}
+
+	// Bare binary name (no path separators) must resolve via PATH rather than
+	// Test-Path against a same-named file in the current directory.
+	bareScript, err := GenerateInitScript(Options{
+		Shell:    PowerShell,
+		Commands: []string{"go"},
+	})
+	if err != nil {
+		t.Fatalf("GenerateInitScript(powershell bare bin) error = %v", err)
+	}
+	if strings.Contains(bareScript, "Test-Path -LiteralPath") {
+		t.Errorf("bare binary name should not use Test-Path against cwd:\n%s", bareScript)
+	}
+	if !strings.Contains(bareScript, "Get-Command -Name 'anim-runner' -CommandType Application") {
+		t.Errorf("bare binary name missing PATH Get-Command lookup:\n%s", bareScript)
 	}
 }
 
