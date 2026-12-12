@@ -118,6 +118,7 @@ func generatePowerShellScript(commands []string, bin, cfgPath string) string {
 	sb.WriteString("# Load in $PROFILE with: anim-runner init powershell | Out-String | Invoke-Expression\n\n")
 
 	quotedBin := psQuote(bin)
+	binHasSep := strings.ContainsAny(bin, `/\`)
 	for _, cmd := range commands {
 		quotedCmd := psQuote(cmd)
 		prefixElems := []string{"'--hook'"}
@@ -134,12 +135,17 @@ func generatePowerShellScript(commands []string, bin, cfgPath string) string {
 		sb.WriteString("    $global:LASTEXITCODE = 127\n")
 		sb.WriteString("    return\n")
 		sb.WriteString("  }\n")
-		fmt.Fprintf(&sb, "  $__anim_bin_path = if (Test-Path -LiteralPath %s -PathType Leaf) {\n", quotedBin)
-		fmt.Fprintf(&sb, "    %s\n", quotedBin)
-		sb.WriteString("  } else {\n")
-		fmt.Fprintf(&sb, "    $__anim_bin_cmd = Get-Command -Name %s -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1\n", quotedBin)
-		sb.WriteString("    if ($null -ne $__anim_bin_cmd) { $__anim_bin_cmd.Source } else { $null }\n")
-		sb.WriteString("  }\n")
+		if binHasSep {
+			fmt.Fprintf(&sb, "  $__anim_bin_path = if (Test-Path -LiteralPath %s -PathType Leaf) {\n", quotedBin)
+			fmt.Fprintf(&sb, "    %s\n", quotedBin)
+			sb.WriteString("  } else {\n")
+			fmt.Fprintf(&sb, "    $__anim_bin_cmd = Get-Command -Name %s -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1\n", quotedBin)
+			sb.WriteString("    if ($null -ne $__anim_bin_cmd) { $__anim_bin_cmd.Source } else { $null }\n")
+			sb.WriteString("  }\n")
+		} else {
+			fmt.Fprintf(&sb, "  $__anim_bin_cmd = Get-Command -Name %s -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1\n", quotedBin)
+			sb.WriteString("  $__anim_bin_path = if ($null -ne $__anim_bin_cmd) { $__anim_bin_cmd.Source } else { $null }\n")
+		}
 		sb.WriteString("  $__anim_redirected = try {\n")
 		sb.WriteString("    [Console]::IsInputRedirected -or [Console]::IsOutputRedirected -or [Console]::IsErrorRedirected\n")
 		sb.WriteString("  } catch {\n")
@@ -166,18 +172,11 @@ func generatePowerShellScript(commands []string, bin, cfgPath string) string {
 		sb.WriteString("    }\n")
 		sb.WriteString("    return\n")
 		sb.WriteString("  }\n")
-		sb.WriteString("  $__anim_prev = $env:ANIM_RUNNER_ACTIVE\n")
-		sb.WriteString("  try {\n")
-		sb.WriteString("    $env:ANIM_RUNNER_ACTIVE = '1'\n")
-		fmt.Fprintf(&sb, "    $__anim_prefix = @(%s)\n", strings.Join(prefixElems, ", "))
-		sb.WriteString("    & $__anim_bin_path @__anim_prefix @args\n")
-		sb.WriteString("  } finally {\n")
-		sb.WriteString("    if ($null -eq $__anim_prev) {\n")
-		sb.WriteString("      Remove-Item -Path 'Env:ANIM_RUNNER_ACTIVE' -ErrorAction SilentlyContinue\n")
-		sb.WriteString("    } else {\n")
-		sb.WriteString("      $env:ANIM_RUNNER_ACTIVE = $__anim_prev\n")
-		sb.WriteString("    }\n")
-		sb.WriteString("  }\n")
+		// anim-runner injects ANIM_RUNNER_ACTIVE=1 into the child process itself,
+		// so calling it as the final statement preserves both $LASTEXITCODE and $?
+		// (required for PowerShell 7 `&&`/`||` pipeline chains).
+		fmt.Fprintf(&sb, "  $__anim_prefix = @(%s)\n", strings.Join(prefixElems, ", "))
+		sb.WriteString("  & $__anim_bin_path @__anim_prefix @args\n")
 		sb.WriteString("}\n\n")
 	}
 

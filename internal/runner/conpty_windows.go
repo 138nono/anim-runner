@@ -17,7 +17,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const conptyCloseCancelLimit = 250 * time.Millisecond
+const (
+	conptyCloseFastRetryWindow = 250 * time.Millisecond
+	conptyCloseSlowRetryStep   = 10 * time.Millisecond
+)
 
 var (
 	errConPTYUnsupported = errors.New("windows ConPTY API is unavailable on this OS version")
@@ -292,32 +295,22 @@ func (c *conptyProcess) CloseInput() {
 
 // closePipeWithCancel repeatedly invokes CancelIoEx while attempting TryLock on
 // mu so concurrent in-flight ReadFile/WriteFile calls exit promptly without
-// deadlocking against exclusive handle closure.
+// deadlocking against exclusive handle closure (even under extreme preemption).
 func closePipeWithCancel(mu *sync.RWMutex, handlePtr *windows.Handle) {
 	mu.RLock()
 	h := *handlePtr
 	mu.RUnlock()
 
-	deadline := time.Now().Add(conptyCloseCancelLimit)
-	locked := false
-	for {
-		if mu.TryLock() {
-			locked = true
-			break
-		}
+	fastDeadline := time.Now().Add(conptyCloseFastRetryWindow)
+	for !mu.TryLock() {
 		if h != 0 {
 			_ = windows.CancelIoEx(h, nil)
 		}
-		if time.Now().After(deadline) {
-			break
+		if time.Now().Before(fastDeadline) {
+			time.Sleep(time.Millisecond)
+		} else {
+			time.Sleep(conptyCloseSlowRetryStep)
 		}
-		time.Sleep(time.Millisecond)
-	}
-	if !locked {
-		if h != 0 {
-			_ = windows.CancelIoEx(h, nil)
-		}
-		mu.Lock()
 	}
 	h = *handlePtr
 	*handlePtr = 0

@@ -79,6 +79,20 @@ func TestConPTYOutputFilter_TracksWideRunesTabsAndBackspaces(t *testing.T) {
 	if got2 != "\t  x" {
 		t.Errorf("tab CUP alignment = %q, want %q", got2, "\t  x")
 	}
+
+	// Backspace decrements curCol (4->3 after "abc\b"); ESC[1;5H inserts 2 spaces.
+	f3 := newConPTYOutputFilter(20, nil)
+	got3 := string(f3.Filter([]byte("abc\b\x1b[1;5Hx")))
+	if got3 != "abc\b  x" {
+		t.Errorf("backspace CUP alignment = %q, want %q", got3, "abc\b  x")
+	}
+
+	// Repeated backspaces clamp curCol at 1 (never below column 1).
+	f4 := newConPTYOutputFilter(20, nil)
+	got4 := string(f4.Filter([]byte("a\b\b\b\x1b[1;3Hy")))
+	if got4 != "a\b\b\b  y" {
+		t.Errorf("clamped backspace CUP alignment = %q, want %q", got4, "a\b\b\b  y")
+	}
 }
 
 func TestConPTYOutputFilter_DropsDCSAPCStringsAndRepeatedESC(t *testing.T) {
