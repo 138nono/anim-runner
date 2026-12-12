@@ -102,6 +102,14 @@ name = "make"
 		t.Fatalf("init fish exit code = %d, want 2", badCode)
 	}
 
+	var psOut, psErr bytes.Buffer
+	if psCode := runMain([]string{"init", "powershell", "--config", cfgPath}, &psOut, &psErr); psCode != 0 {
+		t.Fatalf("init powershell exit code = %d, stderr = %q", psCode, psErr.String())
+	}
+	if !strings.Contains(psOut.String(), "function global:go {") || !strings.Contains(psOut.String(), "function global:make {") {
+		t.Errorf("init powershell output missing expected functions:\n%s", psOut.String())
+	}
+
 	// Relative --config and --bin paths must be expanded to absolute paths.
 	origWD, err := os.Getwd()
 	if err != nil {

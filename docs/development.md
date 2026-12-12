@@ -62,16 +62,17 @@ anim-runner/
 │   └── default_failure.gif         # オリジナルドット絵 GIF（失敗時）
 ├── cmd/
 │   └── anim-runner/
-│       ├── main.go                 # CLI エントリポイント（単発実行 / init bash|zsh / --hook / --version）
+│       ├── main.go                 # CLI エントリポイント（単発実行 / init bash|zsh|powershell / --hook / --version）
 │       ├── preview.go              # `anim-runner preview` サブコマンド
 │       ├── signal_unix.go          # Unix 向けシグナル再送出・プレビュー端末監視
-│       └── signal_other.go         # 非 Unix 向けスタブ実装
+│       ├── signal_windows.go       # Windows 向けプレビュー端末リサイズ監視
+│       └── signal_other.go         # その他プラットフォーム向けスタブ実装
 ├── internal/
 │   ├── animation/                  # GIF デコード・Disposal 合成・リサイズ
 │   ├── config/                     # XDG 準拠 config.toml ロード・コマンド/サブコマンドマッチング
 │   ├── renderer/                   # マルチレンダラー（halfblock / sixel / kitty）プリベイク・レイアウト
-│   ├── runner/                     # Managed Mode（PTY）と Passthrough Mode の実行・シグナル制御
-│   ├── shell/                      # bash / zsh 透過シェルフック生成
+│   ├── runner/                     # Managed Mode（Unix PTY / Windows ConPTY）と Passthrough Mode の実行・シグナル制御
+│   ├── shell/                      # bash / zsh / PowerShell 透過シェルフック生成
 │   ├── state/                      # 実行ステート・表示時間管理・ログキーワード検知（LogMatcher）
 │   └── terminal/                   # TTY 判定・下部固定描画領域（FooterRegion）・オプトイン通知・端末復旧ガード
 ├── docs/

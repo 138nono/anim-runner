@@ -15,7 +15,7 @@ status: 全バックログ実装済み（Phase 6）
 コマンド実行中にターミナル上でGIFアニメーションを描画するGo製CLIラッパーツール。
 単なる待ち時間のインジケーターにとどまらず、**「日常のコマンド実行そのものを楽しくする（ビルド成功で喜ぶ、失敗でダメージを受ける等）」** 体験を提供する。
 
-* **ターゲット環境**: WSL2 (Ubuntu) + Windows Terminal
+* **ターゲット環境**: WSL2 (Ubuntu) + Windows Terminal、macOS、および Windows ネイティブ（ConPTY / Windows Terminal）
 
 ---
 
@@ -23,7 +23,7 @@ status: 全バックログ実装済み（Phase 6）
 
 ### 2.1 起動スタイル（ハイブリッド対応）
 1. **透過ラッパーモード（日常利用）**
-   * シェル関数フック（`eval "$(anim-runner init zsh/bash)"` 等）により、普段通り `go build` 等の標準コマンドを打つだけで透過的に発火する。
+   * シェル関数フック（`eval "$(anim-runner init zsh/bash)"`、`anim-runner init powershell | Out-String | Invoke-Expression` 等）により、普段通り `go build` 等の標準コマンドを打つだけで透過的に発火する。
 2. **単発実行モード（明示的利用）**
    * `anim-runner [flags] -- <command> [args...]` の形式で任意のコマンドをラップして実行できる。
 
@@ -94,6 +94,7 @@ $ go test -v ./...
    * 子プロセスを **PTY（疑似端末）** 上で起動し、子プロセス側のカラー出力や進捗表示を維持しながら出力をリアルタイムに上部へ流し、最下部へ GIF アニメーションとステータスを描画する。
    * フォアグラウンド TTY 接続時は、親の `os.Stdin` を非カノニカル・エコー無効モード（`ISIG` / `OPOST` は維持）へ切り替えたうえでキャンセル可能な `poll` ループ経由で PTY へ安全に転送し、実行途中の `y/N` プロンプトやパスワード入力（エコー制御は子側 PTY に委譲）に対応する。子プロセス終了・`SIGINT`/`SIGTERM` 中断・`SIGTSTP` 停止時は必ず元の端末設定（termios）とカーソル状態を復旧し、`SIGCONT`（`fg`）で再適用する。
    * `SIGWINCH` によるウィンドウリサイズを PTY と描画領域の双方へ同期し、`SIGINT` / `SIGTERM` / `SIGQUIT` / `SIGHUP` を子プロセスグループへ転送する。`SIGTSTP` 受信時は子を `SIGSTOP` で一時停止しつつ自身も停止し、`SIGCONT` で子プロセスグループを再開する。
+   * Windows ネイティブビルドでは、Windows ConPTY API（`CreatePseudoConsole` / `ResizePseudoConsole` / `ClosePseudoConsole`）とコンソール VT/入力モードガード（`ENABLE_VIRTUAL_TERMINAL_PROCESSING` / `ENABLE_PROCESSED_INPUT` 維持）、ConPTY 出力正規化フィルター（初期画面消去・タイトル変更・カーソル表示切替を除去しつつ SGR カラーや進捗上書きを維持）、ウィンドウサイズ監視、`Ctrl+C`（`0x03` 転送および 2 回目・キャンセル時の Job Object 終了）により Managed Mode を実現する。ConPTY または VT 出力が利用できない環境では安全に Passthrough Mode へフォールバックする。
    * Renderer 側の初期化・描画でエラーが発生した場合は子プロセスの実行を妨げず、Passthrough Mode へフォールバックまたは描画のみ停止して実行を継続する。
 2. **Passthrough Mode（素通し実行）**
    * 非 TTY 環境（標準入力・標準出力・標準エラーのいずれかがパイプ・リダイレクトされている場合、CI 環境、エディタ裏実行等）、`TERM=dumb`、対話型コマンド・標準入力待ち受けコマンド、または明示的な無効化フラグ指定時に選択する。
@@ -149,7 +150,7 @@ TUIフレームワークは使用せず、ANSIエスケープシーケンスの�
 | **アセット同梱** | `embed` | 標準 | BSD-3-Clause | デフォルトGIFファイルをバイナリへ直接埋め込む。 |
 | **画像リサイズ** | `golang.org/x/image/draw` | 準標準 | BSD-3-Clause | ターミナル幅に合わせた画像縮小（`NearestNeighbor` / `BiLinear`）。 |
 | **TTY判定・画面幅取得** | `golang.org/x/term` | 準標準 | BSD-3-Clause | パイプ・裏実行時の自動バイパス判定（`IsTerminal`）と端末サイズ取得。 |
-| **端末ピクセルサイズ取得** | `golang.org/x/sys/unix` | 準標準 | BSD-3-Clause | Unix `TIOCGWINSZ` による 1 セルあたりピクセル寸法取得（Sixel / Kitty 描画用）。 |
+| **端末ピクセルサイズ・Windows ConPTY 制御** | `golang.org/x/sys/unix`, `golang.org/x/sys/windows` | 準標準 | BSD-3-Clause | Unix `TIOCGWINSZ` による 1 セルあたりピクセル寸法取得（Sixel / Kitty 描画用）、および Windows ConPTY・コンソール VT/入力モード・Job Object 制御（追加の外部依存なし）。 |
 | **文字幅計算** | `github.com/mattn/go-runewidth` | 外部 | MIT | 日本語や絵文字を含むステータステキストの表示セル幅計算（描画崩れ防止）。 |
 | **TOMLパーサー** | `github.com/BurntSushi/toml` | 外部 | MIT | `config.toml` の読み込みと構造体マッピング。 |
 
@@ -176,7 +177,8 @@ anim-runner/
 │       ├── main.go               # エントリポイント、標準flag解析、モード分岐、ExitCode返却
 │       ├── preview.go            # `anim-runner preview` サブコマンド
 │       ├── signal_unix.go        # Unix 向けシグナル再送出・プレビュー端末監視
-│       └── signal_other.go       # 非 Unix 向けスタブ実装
+│       ├── signal_windows.go     # Windows 向けプレビュー端末リサイズ監視
+│       └── signal_other.go       # その他プラットフォーム向けスタブ実装
 ├── assets/
 │   ├── embed.go                  # //go:embed によるデフォルトGIFのバイナリ同梱
 │   ├── default_running.gif       # デフォルトGIF（実行中）
@@ -188,9 +190,9 @@ anim-runner/
 │   ├── animation/                # GIFデコード、Disposal合成、リサイズ
 │   ├── renderer/                 # マルチプロトコル（halfblock / sixel / kitty）プリベイク・ステータス合成
 │   ├── terminal/                 # TTY判定、端末サイズ取得、下部固定描画領域、オプトイン通知、端末復旧ガード
-│   ├── runner/                   # Managed Mode（PTY）と Passthrough Mode の実行・シグナル・ExitCode制御
+│   ├── runner/                   # Managed Mode（Unix PTY / Windows ConPTY）と Passthrough Mode の実行・シグナル・ExitCode制御
 │   ├── config/                   # config.toml のロード、コマンド/サブコマンドマッチング
-│   └── shell/                    # `anim-runner init zsh/bash` シェルフック生成
+│   └── shell/                    # `anim-runner init bash/zsh/powershell` シェルフック生成
 ├── docs/
 │   ├── architecture/
 │   │   └── specification.md
