@@ -81,8 +81,8 @@ func TestGenerateInitScript_PowerShell(t *testing.T) {
 	psScript, err := GenerateInitScript(Options{
 		Shell:      PowerShell,
 		Commands:   []string{"go", "docker", "go"},
-		BinaryPath: `C:\Users\O'Brien\bin\anim-runner.exe`,
-		ConfigPath: `C:\Users\O'Brien\.config\anim-runner\config.toml`,
+		BinaryPath: "C:\\Users\\O'Brien\\[dev]\\anim-runner.exe",
+		ConfigPath: "C:\\Users\\O\u2019Brien\\.config\\anim-runner\\config.toml",
 	})
 	if err != nil {
 		t.Fatalf("GenerateInitScript(powershell) error = %v", err)
@@ -94,17 +94,22 @@ func TestGenerateInitScript_PowerShell(t *testing.T) {
 		"function global:go {",
 		"function global:docker {",
 		"Get-Command -Name 'go' -CommandType Application",
-		`Get-Command -Name 'C:\Users\O''Brien\bin\anim-runner.exe' -CommandType Application`,
+		`Test-Path -LiteralPath 'C:\Users\O''Brien\[dev]\anim-runner.exe' -PathType Leaf`,
 		"[Console]::IsInputRedirected -or [Console]::IsOutputRedirected -or [Console]::IsErrorRedirected",
 		"$MyInvocation.ExpectingInput",
-		`$__anim_prefix = @('--hook', '--config', 'C:\Users\O''Brien\.config\anim-runner\config.toml', '--', 'go')`,
-		"& $__anim_bin.Source @__anim_prefix @args",
-		"$global:LASTEXITCODE = $__anim_exit",
+		"($MyInvocation.PipelineLength -gt 1)",
+		"$__anim_prefix = @('--hook', '--config', 'C:\\Users\\O\u2019\u2019Brien\\.config\\anim-runner\\config.toml', '--', 'go')",
+		"& $__anim_bin_path @__anim_prefix @args",
 		"Remove-Item -Path 'Env:ANIM_RUNNER_ACTIVE'",
 	} {
 		if !strings.Contains(psScript, want) {
 			t.Errorf("powershell script missing %q:\n%s", want, psScript)
 		}
+	}
+
+	// Trailing LASTEXITCODE assignment would clobber $? to $true (breaking `&&` in PS 7).
+	if strings.Contains(psScript, "$global:LASTEXITCODE = $__anim_exit") {
+		t.Errorf("powershell hook must not assign $global:LASTEXITCODE after native call:\n%s", psScript)
 	}
 
 	if strings.Count(psScript, "function global:go {") != 1 {

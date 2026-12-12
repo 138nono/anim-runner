@@ -3,12 +3,14 @@
 package runner
 
 import (
+	"errors"
 	"io"
 	"os"
 	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf16"
 
 	"github.com/138nono/anim-runner/internal/terminal"
 	"golang.org/x/sys/windows"
@@ -19,8 +21,10 @@ const (
 	windowsStdinStopTimeout         = 500 * time.Millisecond
 )
 
-// stdinForwarder copies bytes from a Windows console or pipe *os.File into the
-// ConPTY input pipe with leak-free cancellation via an event handle and CancelIoEx.
+// stdinForwarder copies input from a Windows console (via UTF-16 ReadConsoleW
+// converted to UTF-8, independent of OEM/CP932 code pages) or pipe *os.File
+// into the ConPTY input pipe with leak-free cancellation via an event handle
+// and CancelIoEx.
 type stdinForwarder struct {
 	mu          sync.Mutex
 	src         *os.File
@@ -76,6 +80,13 @@ func (f *stdinForwarder) Start() {
 				f.running = false
 				f.done = nil
 			}
+			// Always close the event handle owned by this goroutine under f.mu so
+			// Stop() can safely SetEvent under f.mu without ever leaking or
+			// double-closing, even on natural exit or Stop() timeout.
+			if f.cancelEvent == ev && ev != 0 {
+				_ = windows.CloseHandle(ev)
+				f.cancelEvent = 0
+			}
 			f.mu.Unlock()
 			close(done)
 			runtime.KeepAlive(f.src)
@@ -91,70 +102,115 @@ func (f *stdinForwarder) Stop() {
 	}
 	f.mu.Lock()
 	f.stopped = true
+	f.stopping.Store(true)
+	if f.cancelEvent != 0 {
+		_ = windows.SetEvent(f.cancelEvent)
+	}
 	if !f.running {
 		f.mu.Unlock()
 		return
 	}
-	ev := f.cancelEvent
 	done := f.done
 	srcHandle := windows.Handle(f.src.Fd())
-	f.stopping.Store(true)
 	f.mu.Unlock()
 
-	if ev != 0 {
-		_ = windows.SetEvent(ev)
-	}
 	_ = windows.CancelIoEx(srcHandle, nil)
 
 	// Retry CancelIoEx briefly until the reader goroutine observes stopping,
-	// eliminating any TOCTOU window between WaitForMultipleObjects and ReadFile.
+	// eliminating any TOCTOU window between WaitForMultipleObjects and ReadConsole/ReadFile.
 	deadline := time.NewTimer(windowsStdinStopTimeout)
 	defer deadline.Stop()
 	retry := time.NewTicker(windowsStdinCancelRetryInterval)
 	defer retry.Stop()
 
-waitLoop:
 	for {
 		select {
 		case <-done:
-			break waitLoop
+			return
 		case <-retry.C:
 			_ = windows.CancelIoEx(srcHandle, nil)
 		case <-deadline.C:
-			break waitLoop
+			return
 		}
 	}
-
-	f.mu.Lock()
-	if f.cancelEvent == ev && ev != 0 {
-		// Only close the event handle once the goroutine has exited.
-		select {
-		case <-done:
-			_ = windows.CloseHandle(ev)
-			f.cancelEvent = 0
-		default:
-		}
-	}
-	f.mu.Unlock()
 }
 
 func (f *stdinForwarder) pump(srcHandle, cancelEvent windows.Handle, isConsole bool) {
-	buf := make([]byte, 1024)
+	if isConsole {
+		f.pumpConsole(srcHandle, cancelEvent)
+		return
+	}
+	f.pumpPipe(srcHandle)
+}
+
+func (f *stdinForwarder) pumpConsole(srcHandle, cancelEvent windows.Handle) {
+	u16Buf := make([]uint16, 512)
+	var pendingHigh uint16
 	handles := []windows.Handle{srcHandle, cancelEvent}
 
 	for {
 		if f.stopping.Load() {
 			return
 		}
-		if isConsole {
-			waitRes, err := windows.WaitForMultipleObjects(handles, false, windows.INFINITE)
-			if err != nil {
-				return
+		waitRes, err := windows.WaitForMultipleObjects(handles, false, windows.INFINITE)
+		if err != nil {
+			return
+		}
+		if waitRes == windows.WAIT_OBJECT_0+1 || f.stopping.Load() {
+			return
+		}
+
+		var n uint32
+		err = windows.ReadConsole(srcHandle, &u16Buf[0], uint32(len(u16Buf)), &n, nil)
+		if err != nil {
+			// On Windows consoles with ENABLE_PROCESSED_INPUT, Ctrl+C interrupts
+			// ReadConsole with ERROR_OPERATION_ABORTED while the child may still
+			// prompt (e.g. "Terminate batch job (Y/N)?"). Keep forwarding until Stop().
+			if !f.stopping.Load() && errors.Is(err, windows.ERROR_OPERATION_ABORTED) {
+				continue
 			}
-			if waitRes == windows.WAIT_OBJECT_0+1 || f.stopping.Load() {
-				return
+			return
+		}
+		if n == 0 {
+			// Ctrl+C can also complete ReadConsole with n == 0 on Windows consoles.
+			if !f.stopping.Load() {
+				continue
+			}
+			return
+		}
+		if f.stopping.Load() {
+			return
+		}
+
+		units := u16Buf[:n]
+		if pendingHigh != 0 {
+			combined := make([]uint16, 0, len(units)+1)
+			combined = append(combined, pendingHigh)
+			combined = append(combined, units...)
+			units = combined
+			pendingHigh = 0
+		}
+		if last := units[len(units)-1]; last >= 0xD800 && last <= 0xDBFF {
+			pendingHigh = last
+			units = units[:len(units)-1]
+			if len(units) == 0 {
+				continue
 			}
 		}
+
+		utf8Data := []byte(string(utf16.Decode(units)))
+		if len(utf8Data) == 0 {
+			continue
+		}
+		if err := writeAllFunc(f.writeFn, utf8Data); err != nil {
+			return
+		}
+	}
+}
+
+func (f *stdinForwarder) pumpPipe(srcHandle windows.Handle) {
+	buf := make([]byte, 1024)
+	for {
 		if f.stopping.Load() {
 			return
 		}

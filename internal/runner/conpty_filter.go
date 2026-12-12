@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"unicode/utf8"
+
+	"github.com/mattn/go-runewidth"
 )
 
 type conptyFilterState int
@@ -15,6 +19,8 @@ const (
 	cfStateCSI
 	cfStateOSC
 	cfStateOSCEsc
+	cfStateDCS
+	cfStateDCSEsc
 )
 
 const (
@@ -30,23 +36,47 @@ const (
 type conptyOutputFilter struct {
 	state     conptyFilterState
 	seqBuf    []byte
+	utf8Buf   []byte
 	hasOutput bool
 	lastRow   int
 	curCol    int
+	maxRows   atomic.Int32
 	onDSR     func()
 }
 
-func newConPTYOutputFilter(onDSR func()) *conptyOutputFilter {
-	return &conptyOutputFilter{
+func newConPTYOutputFilter(rows int, onDSR func()) *conptyOutputFilter {
+	f := &conptyOutputFilter{
 		lastRow: 1,
 		curCol:  1,
 		onDSR:   onDSR,
 	}
+	f.SetRows(rows)
+	return f
+}
+
+// SetRows updates the virtual viewport height used to clamp row tracking when
+// ConPTY scrolls past the bottom row or resizes. Safe for concurrent calls.
+func (f *conptyOutputFilter) SetRows(rows int) {
+	if rows < 0 {
+		rows = 0
+	}
+	f.maxRows.Store(int32(rows))
+}
+
+func (f *conptyOutputFilter) clampRow(row int) int {
+	if row < 1 {
+		row = 1
+	}
+	if maxR := int(f.maxRows.Load()); maxR > 0 && row > maxR {
+		return maxR
+	}
+	return row
 }
 
 // Filter processes an incoming ConPTY byte chunk and returns normalized bytes
 // safe to feed to LogMatcher and FooterRegion.WriteOutput. Incomplete escape
-// sequences split across read boundaries are buffered until the next Filter call.
+// and UTF-8 sequences split across read boundaries are buffered until the next
+// Filter call.
 func (f *conptyOutputFilter) Filter(chunk []byte) []byte {
 	if len(chunk) == 0 {
 		return nil
@@ -59,6 +89,7 @@ func (f *conptyOutputFilter) Filter(chunk []byte) []byte {
 		switch f.state {
 		case cfStateNormal:
 			if b == 0x1b {
+				f.flushUTF8(&out)
 				f.state = cfStateEsc
 				f.seqBuf = append(f.seqBuf[:0], b)
 				continue
@@ -67,11 +98,18 @@ func (f *conptyOutputFilter) Filter(chunk []byte) []byte {
 
 		case cfStateEsc:
 			switch b {
+			case 0x1b:
+				// Repeated ESC starts a fresh escape sequence.
+				f.seqBuf = append(f.seqBuf[:0], b)
 			case '[':
 				f.state = cfStateCSI
 				f.seqBuf = append(f.seqBuf, b)
 			case ']':
 				f.state = cfStateOSC
+				f.seqBuf = append(f.seqBuf, b)
+			case 'P', '_', '^', 'X':
+				// DCS / APC / PM / SOS string sequences: consume until ST (ESC \).
+				f.state = cfStateDCS
 				f.seqBuf = append(f.seqBuf, b)
 			case '(', ')', '*', '+':
 				// Character set designation (ESC ( <final>).
@@ -88,6 +126,12 @@ func (f *conptyOutputFilter) Filter(chunk []byte) []byte {
 			f.resetSeq()
 
 		case cfStateCSI:
+			if b == 0x1b {
+				// Interrupted CSI: start a fresh escape sequence cleanly.
+				f.state = cfStateEsc
+				f.seqBuf = append(f.seqBuf[:0], b)
+				continue
+			}
 			f.seqBuf = append(f.seqBuf, b)
 			if b >= 0x40 && b <= 0x7e {
 				f.handleCSI(&out, f.seqBuf)
@@ -118,9 +162,45 @@ func (f *conptyOutputFilter) Filter(chunk []byte) []byte {
 				f.seqBuf = append(f.seqBuf, b)
 				f.handleOSC(&out, f.seqBuf)
 				f.resetSeq()
+			case 0x1b:
+				// Stay in cfStateOSCEsc so ESC ESC \ still recognizes ST.
+				f.seqBuf = append(f.seqBuf, b)
+				if len(f.seqBuf) >= maxConPTYSeqBytes {
+					f.resetSeq()
+				}
 			default:
 				// False alarm: ESC inside OSC not followed by '\'.
 				f.state = cfStateOSC
+				f.seqBuf = append(f.seqBuf, b)
+				if len(f.seqBuf) >= maxConPTYSeqBytes {
+					f.resetSeq()
+				}
+			}
+
+		case cfStateDCS:
+			switch b {
+			case 0x1b:
+				f.state = cfStateDCSEsc
+				f.seqBuf = append(f.seqBuf, b)
+			default:
+				f.seqBuf = append(f.seqBuf, b)
+				if len(f.seqBuf) >= maxConPTYSeqBytes {
+					f.resetSeq()
+				}
+			}
+
+		case cfStateDCSEsc:
+			switch b {
+			case '\\':
+				f.resetSeq()
+			case 0x1b:
+				// Stay in cfStateDCSEsc so ESC ESC \ terminates cleanly.
+				f.seqBuf = append(f.seqBuf, b)
+				if len(f.seqBuf) >= maxConPTYSeqBytes {
+					f.resetSeq()
+				}
+			default:
+				f.state = cfStateDCS
 				f.seqBuf = append(f.seqBuf, b)
 				if len(f.seqBuf) >= maxConPTYSeqBytes {
 					f.resetSeq()
@@ -135,10 +215,16 @@ func (f *conptyOutputFilter) Filter(chunk []byte) []byte {
 	return out.Bytes()
 }
 
-// Flush discards any incomplete trailing escape sequence at stream EOF.
+// Flush discards any incomplete trailing escape sequence at stream EOF and
+// returns any buffered partial UTF-8 bytes.
 func (f *conptyOutputFilter) Flush() []byte {
 	f.resetSeq()
-	return nil
+	if len(f.utf8Buf) == 0 {
+		return nil
+	}
+	var out bytes.Buffer
+	f.flushUTF8(&out)
+	return out.Bytes()
 }
 
 func (f *conptyOutputFilter) resetSeq() {
@@ -146,25 +232,66 @@ func (f *conptyOutputFilter) resetSeq() {
 	f.seqBuf = f.seqBuf[:0]
 }
 
+func (f *conptyOutputFilter) flushUTF8(out *bytes.Buffer) {
+	if len(f.utf8Buf) == 0 {
+		return
+	}
+	out.Write(f.utf8Buf)
+	f.utf8Buf = f.utf8Buf[:0]
+}
+
 func (f *conptyOutputFilter) writePlainByte(out *bytes.Buffer, b byte) {
-	switch b {
-	case '\n':
-		out.WriteByte('\n')
-		f.hasOutput = true
-		f.lastRow++
-		f.curCol = 1
-	case '\r':
-		out.WriteByte('\r')
-		f.curCol = 1
-	default:
-		out.WriteByte(b)
-		if (b >= 0x20 && b != 0x7f) || b == '\t' {
+	// Fast path for ASCII when no multi-byte UTF-8 sequence is pending.
+	if len(f.utf8Buf) == 0 && b < utf8.RuneSelf {
+		switch b {
+		case '\n':
+			out.WriteByte('\n')
 			f.hasOutput = true
-			// Count UTF-8 leading bytes (not continuation bytes 10xxxxxx) as columns.
-			if (b & 0xc0) != 0x80 {
+			f.lastRow = f.clampRow(f.lastRow + 1)
+			f.curCol = 1
+		case '\r':
+			out.WriteByte('\r')
+			f.curCol = 1
+		case '\t':
+			out.WriteByte('\t')
+			f.hasOutput = true
+			f.curCol = ((f.curCol-1)/8+1)*8 + 1
+		case '\b':
+			out.WriteByte('\b')
+			if f.curCol > 1 {
+				f.curCol--
+			}
+		default:
+			out.WriteByte(b)
+			if b >= 0x20 && b != 0x7f {
+				f.hasOutput = true
 				f.curCol++
 			}
 		}
+		return
+	}
+
+	// If an ASCII byte interrupts an incomplete UTF-8 sequence, flush the invalid
+	// prefix first and handle the ASCII byte normally.
+	if b < utf8.RuneSelf {
+		f.flushUTF8(out)
+		f.writePlainByte(out, b)
+		return
+	}
+
+	f.utf8Buf = append(f.utf8Buf, b)
+	if !utf8.FullRune(f.utf8Buf) && len(f.utf8Buf) < utf8.UTFMax {
+		return
+	}
+
+	for len(f.utf8Buf) > 0 && (utf8.FullRune(f.utf8Buf) || len(f.utf8Buf) >= utf8.UTFMax) {
+		r, size := utf8.DecodeRune(f.utf8Buf)
+		out.Write(f.utf8Buf[:size])
+		f.hasOutput = true
+		if w := runewidth.RuneWidth(r); w > 0 {
+			f.curCol += w
+		}
+		f.utf8Buf = f.utf8Buf[size:]
 	}
 }
 
@@ -175,15 +302,18 @@ func (f *conptyOutputFilter) handleCSI(out *bytes.Buffer, seq []byte) {
 	final := seq[len(seq)-1]
 	params := string(seq[2 : len(seq)-1])
 
-	// Preserve SGR color/style attributes unconditionally.
-	if final == 'm' {
-		out.Write(seq)
+	// Drop private-mode CSI sequences (e.g. ?25l, ?25h, ?1049h, >4;2m, ?9001h)
+	// before checking SGR 'm' so ConPTY cannot toggle cursor visibility,
+	// modifyOtherKeys, or alternate screen buffers.
+	if strings.HasPrefix(params, "?") || strings.HasPrefix(params, ">") || strings.HasPrefix(params, "<") || strings.HasPrefix(params, "=") {
 		return
 	}
 
-	// Drop private-mode CSI sequences (e.g. ?25l, ?25h, ?1049h, ?9001h) so
-	// ConPTY cannot toggle cursor visibility or alternate screen buffers.
-	if strings.HasPrefix(params, "?") || strings.HasPrefix(params, ">") || strings.HasPrefix(params, "<") || strings.HasPrefix(params, "=") {
+	// Preserve standard SGR color/style attributes only when parameters are valid.
+	if final == 'm' {
+		if isValidSGRParams(params) {
+			out.Write(seq)
+		}
 		return
 	}
 
@@ -197,6 +327,7 @@ func (f *conptyOutputFilter) handleCSI(out *bytes.Buffer, seq []byte) {
 
 	case 'H', 'f':
 		row, col := parseCSI2Params(params, 1, 1)
+		row = f.clampRow(row)
 		if !f.hasOutput {
 			// Initial cursor positioning emitted by ConPTY startup frame.
 			f.lastRow = row
@@ -259,10 +390,20 @@ func (f *conptyOutputFilter) handleCSI(out *bytes.Buffer, seq []byte) {
 			out.WriteString("\r\n")
 		}
 		f.hasOutput = true
-		f.lastRow += newlines
+		f.lastRow = f.clampRow(f.lastRow + newlines)
 		f.curCol = 1
 	}
 	// All other CSI sequences (J, K, A, D, F, c, r, s, u, etc.) are dropped.
+}
+
+func isValidSGRParams(params string) bool {
+	for i := 0; i < len(params); i++ {
+		c := params[i]
+		if (c < '0' || c > '9') && c != ';' && c != ':' {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *conptyOutputFilter) handleOSC(out *bytes.Buffer, seq []byte) {

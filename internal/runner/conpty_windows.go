@@ -11,10 +11,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+const conptyCloseCancelLimit = 250 * time.Millisecond
 
 var (
 	errConPTYUnsupported = errors.New("windows ConPTY API is unavailable on this OS version")
@@ -59,13 +62,17 @@ type conptyProcess struct {
 	mu         sync.Mutex
 	hpc        windows.Handle
 	hpcClosed  bool
-	outRead    windows.Handle
 	procHandle windows.Handle
 	jobHandle  windows.Handle
+	terminated atomic.Bool
 
 	inMu      sync.RWMutex
 	inWrite   windows.Handle
 	inClosing atomic.Bool
+
+	outMu      sync.RWMutex
+	outRead    windows.Handle
+	outClosing atomic.Bool
 
 	closeOnce sync.Once
 	hpcOnce   sync.Once
@@ -78,6 +85,12 @@ func startConPTY(command string, args []string, coord windows.Coord) (*conptyPro
 	}
 
 	resolvedPath, err := exec.LookPath(command)
+	if err != nil {
+		return nil, err
+	}
+
+	// Validate and construct the launch spec before allocating any ConPTY handles.
+	appName, cmdLine, err := buildWindowsLaunchSpec(resolvedPath, args, os.Getenv("ComSpec"))
 	if err != nil {
 		return nil, err
 	}
@@ -107,10 +120,12 @@ func startConPTY(command string, args []string, coord windows.Coord) (*conptyPro
 	_ = windows.CloseHandle(ptyInRead)
 	_ = windows.CloseHandle(ptyOutWrite)
 
+	// Close both parent pipe ends BEFORE ClosePseudoConsole on startup failure so
+	// conhost cannot block trying to flush initial VT output into an unread pipe.
 	cleanupPTY := func() {
 		_ = windows.CloseHandle(ptyInWrite)
-		windows.ClosePseudoConsole(hpc)
 		_ = windows.CloseHandle(ptyOutRead)
+		windows.ClosePseudoConsole(hpc)
 	}
 
 	attrList, err := windows.NewProcThreadAttributeList(1)
@@ -125,7 +140,6 @@ func startConPTY(command string, args []string, coord windows.Coord) (*conptyPro
 		return nil, fmt.Errorf("attach ConPTY attribute: %w", err)
 	}
 
-	appName, cmdLine := buildWindowsLaunchSpec(resolvedPath, args, os.Getenv("ComSpec"))
 	var appNamePtr *uint16
 	if appName != "" {
 		if resolvedApp, lookErr := exec.LookPath(appName); lookErr == nil {
@@ -217,19 +231,40 @@ func createKillOnCloseJob(proc windows.Handle) windows.Handle {
 	return job
 }
 
+// releaseJobLimit clears JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE so background
+// daemons spawned by a normally-exiting command (e.g. Gradle, MSBuild, git
+// fsmonitor) are not killed when anim-runner closes the job handle.
+func releaseJobLimit(job windows.Handle) {
+	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	_, _ = windows.SetInformationJobObject(
+		job,
+		windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)),
+		uint32(unsafe.Sizeof(info)),
+	)
+}
+
 func (c *conptyProcess) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	c.mu.Lock()
-	h := c.outRead
-	c.mu.Unlock()
-	if h == 0 {
+	c.outMu.RLock()
+	defer c.outMu.RUnlock()
+	if c.outClosing.Load() || c.outRead == 0 {
 		return 0, os.ErrClosed
 	}
 	var n uint32
-	err := windows.ReadFile(h, p, &n, nil)
+	err := windows.ReadFile(c.outRead, p, &n, nil)
 	return int(n), err
+}
+
+// CloseOutput cancels any blocked ReadFile on outRead (retrying CancelIoEx to
+// eliminate TOCTOU races) and closes the output pipe handle safely.
+func (c *conptyProcess) CloseOutput() {
+	if c.outClosing.Swap(true) {
+		return
+	}
+	closePipeWithCancel(&c.outMu, &c.outRead)
 }
 
 func (c *conptyProcess) WriteInput(p []byte) (int, error) {
@@ -246,22 +281,47 @@ func (c *conptyProcess) WriteInput(p []byte) (int, error) {
 	return int(n), err
 }
 
+// CloseInput cancels any blocked WriteFile on inWrite (retrying CancelIoEx to
+// eliminate TOCTOU races) and closes the input pipe handle safely.
 func (c *conptyProcess) CloseInput() {
 	if c.inClosing.Swap(true) {
 		return
 	}
-	// Cancel any blocked WriteFile before acquiring the exclusive lock to close.
-	c.inMu.RLock()
-	h := c.inWrite
-	c.inMu.RUnlock()
-	if h != 0 {
-		_ = windows.CancelIoEx(h, nil)
-	}
+	closePipeWithCancel(&c.inMu, &c.inWrite)
+}
 
-	c.inMu.Lock()
-	h = c.inWrite
-	c.inWrite = 0
-	c.inMu.Unlock()
+// closePipeWithCancel repeatedly invokes CancelIoEx while attempting TryLock on
+// mu so concurrent in-flight ReadFile/WriteFile calls exit promptly without
+// deadlocking against exclusive handle closure.
+func closePipeWithCancel(mu *sync.RWMutex, handlePtr *windows.Handle) {
+	mu.RLock()
+	h := *handlePtr
+	mu.RUnlock()
+
+	deadline := time.Now().Add(conptyCloseCancelLimit)
+	locked := false
+	for {
+		if mu.TryLock() {
+			locked = true
+			break
+		}
+		if h != 0 {
+			_ = windows.CancelIoEx(h, nil)
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !locked {
+		if h != 0 {
+			_ = windows.CancelIoEx(h, nil)
+		}
+		mu.Lock()
+	}
+	h = *handlePtr
+	*handlePtr = 0
+	mu.Unlock()
 	if h != 0 {
 		_ = windows.CloseHandle(h)
 	}
@@ -282,6 +342,7 @@ func (c *conptyProcess) SendCtrlC() error {
 }
 
 func (c *conptyProcess) Terminate(exitCode uint32) {
+	c.terminated.Store(true)
 	c.mu.Lock()
 	job := c.jobHandle
 	proc := c.procHandle
@@ -329,35 +390,26 @@ func (c *conptyProcess) ClosePseudoConsoleAsync() <-chan struct{} {
 	return c.hpcDone
 }
 
-func (c *conptyProcess) CancelOutputRead() {
-	c.mu.Lock()
-	h := c.outRead
-	c.mu.Unlock()
-	if h != 0 {
-		_ = windows.CancelIoEx(h, nil)
-	}
-}
-
 func (c *conptyProcess) Close() {
 	c.closeOnce.Do(func() {
 		c.CloseInput()
+		c.CloseOutput()
+		c.ClosePseudoConsoleAsync()
+
 		c.mu.Lock()
-		outRead := c.outRead
-		c.outRead = 0
 		procHandle := c.procHandle
 		c.procHandle = 0
 		jobHandle := c.jobHandle
 		c.jobHandle = 0
 		c.mu.Unlock()
 
-		if outRead != 0 {
-			_ = windows.CancelIoEx(outRead, nil)
-			_ = windows.CloseHandle(outRead)
-		}
 		if procHandle != 0 {
 			_ = windows.CloseHandle(procHandle)
 		}
 		if jobHandle != 0 {
+			if !c.terminated.Load() {
+				releaseJobLimit(jobHandle)
+			}
 			_ = windows.CloseHandle(jobHandle)
 		}
 	})
