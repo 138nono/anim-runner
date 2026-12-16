@@ -116,6 +116,18 @@ func TestComposeLines_TruncatesEmojiAndCombiningSequences(t *testing.T) {
 			wantDots:  true,
 		},
 		{
+			name:      "zwj emoji boundary truncation with ellipsis",
+			status:    "👨\u200d💻 開発タスク",
+			termWidth: 4,
+			wantDots:  true,
+		},
+		{
+			name:      "zwj emoji boundary truncation without ellipsis",
+			status:    "👨\u200d💻 開発タスク",
+			termWidth: 1,
+			wantDots:  false,
+		},
+		{
 			name:      "combining acute accent sequence",
 			status:    "Re\u0301sume\u0301: 長いステータスメッセージを確認中",
 			termWidth: 19,
@@ -156,8 +168,9 @@ func TestComposeLines_TruncatesEmojiAndCombiningSequences(t *testing.T) {
 				}
 			}
 
-			if tc.wantDots && !strings.HasSuffix(lines[statusRow], "...") {
-				t.Errorf("status line %q should end with ellipsis", lines[statusRow])
+			gotDots := strings.HasSuffix(lines[statusRow], "...")
+			if gotDots != tc.wantDots {
+				t.Errorf("status line %q ends with ellipsis = %v, want %v", lines[statusRow], gotDots, tc.wantDots)
 			}
 		})
 	}
