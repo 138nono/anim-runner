@@ -92,10 +92,11 @@ func TestComposeLines_TruncatesEmojiAndCombiningSequences(t *testing.T) {
 	}
 
 	cases := []struct {
-		name      string
-		status    string
-		termWidth int
-		wantDots  bool
+		name       string
+		status     string
+		termWidth  int
+		wantDots   bool
+		wantPrefix string
 	}{
 		{
 			name:      "standard emoji prefix",
@@ -114,6 +115,20 @@ func TestComposeLines_TruncatesEmojiAndCombiningSequences(t *testing.T) {
 			status:    "👨\u200d💻 開発タスクを実行中: deploy",
 			termWidth: 16,
 			wantDots:  true,
+		},
+		{
+			name:       "zwj emoji exact budget 2 with ellipsis",
+			status:     "👨\u200d💻 開発タスク",
+			termWidth:  5,
+			wantDots:   true,
+			wantPrefix: "👨\u200d💻",
+		},
+		{
+			name:       "zwj emoji exact budget 2 without ellipsis",
+			status:     "👨\u200d💻 開発タスク",
+			termWidth:  2,
+			wantDots:   false,
+			wantPrefix: "👨\u200d💻",
 		},
 		{
 			name:      "zwj emoji boundary truncation with ellipsis",
@@ -171,6 +186,9 @@ func TestComposeLines_TruncatesEmojiAndCombiningSequences(t *testing.T) {
 			gotDots := strings.HasSuffix(lines[statusRow], "...")
 			if gotDots != tc.wantDots {
 				t.Errorf("status line %q ends with ellipsis = %v, want %v", lines[statusRow], gotDots, tc.wantDots)
+			}
+			if tc.wantPrefix != "" && !strings.HasPrefix(lines[statusRow], tc.wantPrefix) {
+				t.Errorf("status line %q should preserve prefix %q", lines[statusRow], tc.wantPrefix)
 			}
 		})
 	}
