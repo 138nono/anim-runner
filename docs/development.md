@@ -51,6 +51,7 @@ golangci-lint config verify
 ```text
 anim-runner/
 ├── .github/
+│   ├── dependabot.yml              # Go モジュール・GitHub Actions の定期更新（Dependabot）
 │   └── workflows/
 │       ├── ci.yml                  # GitHub Actions CI（fmt / vet / test -race / lint / build / cross-build）
 │       └── release.yml             # タグ Push 時の GoReleaser 自動リリース
