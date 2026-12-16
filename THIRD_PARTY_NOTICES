@@ -32,7 +32,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 --------------------------------------------------------------------------------
-Module:  github.com/clipperhouse/uax29/v2 (v2.2.0)
+Module:  github.com/clipperhouse/uax29/v2 (v2.7.0)
 License: MIT
 --------------------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
-Module:  github.com/mattn/go-runewidth (v0.0.31)
+Module:  github.com/mattn/go-runewidth (v0.0.33)
 License: MIT
 --------------------------------------------------------------------------------
 
@@ -115,7 +115,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 --------------------------------------------------------------------------------
-Module:  golang.org/x/image (v0.48.0)
+Module:  golang.org/x/image (v0.49.0)
 License: BSD-3-Clause
 --------------------------------------------------------------------------------
 
@@ -148,7 +148,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
-Module:  golang.org/x/sys (v0.50.0)
+Module:  golang.org/x/sys (v0.51.0)
 License: BSD-3-Clause
 --------------------------------------------------------------------------------
 
@@ -181,7 +181,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
-Module:  golang.org/x/term (v0.48.0)
+Module:  golang.org/x/term (v0.49.0)
 License: BSD-3-Clause
 --------------------------------------------------------------------------------
 
