@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/138nono/anim-runner/internal/animation"
 	"github.com/mattn/go-runewidth"
@@ -81,6 +82,115 @@ func TestComposeLines_TruncatesJapaneseAndNarrowTerminal(t *testing.T) {
 	}
 	if w := runewidth.StringWidth(narrow[0]); w > 5 {
 		t.Errorf("narrow width = %d (> 5): %q", w, narrow[0])
+	}
+}
+
+func TestComposeLines_TruncatesEmojiAndCombiningSequences(t *testing.T) {
+	frame := PrebakedFrame{
+		Lines: []string{"AAAA", "BBBB", "CCCC"},
+		Width: 4,
+	}
+
+	cases := []struct {
+		name       string
+		status     string
+		termWidth  int
+		wantDots   bool
+		wantPrefix string
+	}{
+		{
+			name:      "standard emoji prefix",
+			status:    "🔨 Running: ビルドを実行しています (12.3s)",
+			termWidth: 20,
+			wantDots:  true,
+		},
+		{
+			name:      "emoji presentation sequence with FE0F",
+			status:    "❤️ テスト実行中: all checks running",
+			termWidth: 18,
+			wantDots:  true,
+		},
+		{
+			name:      "zwj emoji sequence",
+			status:    "👨\u200d💻 開発タスクを実行中: deploy",
+			termWidth: 16,
+			wantDots:  true,
+		},
+		{
+			name:       "zwj emoji exact budget 2 with ellipsis",
+			status:     "👨\u200d💻 開発タスク",
+			termWidth:  5,
+			wantDots:   true,
+			wantPrefix: "👨\u200d💻",
+		},
+		{
+			name:       "zwj emoji exact budget 2 without ellipsis",
+			status:     "👨\u200d💻 開発タスク",
+			termWidth:  2,
+			wantDots:   false,
+			wantPrefix: "👨\u200d💻",
+		},
+		{
+			name:      "zwj emoji boundary truncation with ellipsis",
+			status:    "👨\u200d💻 開発タスク",
+			termWidth: 4,
+			wantDots:  true,
+		},
+		{
+			name:      "zwj emoji boundary truncation without ellipsis",
+			status:    "👨\u200d💻 開発タスク",
+			termWidth: 1,
+			wantDots:  false,
+		},
+		{
+			name:      "combining acute accent sequence",
+			status:    "Re\u0301sume\u0301: 長いステータスメッセージを確認中",
+			termWidth: 19,
+			wantDots:  true,
+		},
+		{
+			name:      "narrow fallback with emoji and ellipsis",
+			status:    "🔨 ビルド実行中",
+			termWidth: 5,
+			wantDots:  true,
+		},
+		{
+			name:      "ultra narrow fallback without ellipsis",
+			status:    "❤️ テスト",
+			termWidth: 3,
+			wantDots:  false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := ComposeLines(frame, tc.status, tc.termWidth)
+			if len(lines) == 0 {
+				t.Fatalf("ComposeLines() returned empty slice")
+			}
+
+			statusRow := len(lines) / 2
+			for i, l := range lines {
+				if !utf8.ValidString(l) {
+					t.Errorf("line %d is not valid UTF-8: %q", i, l)
+				}
+				if w := runewidth.StringWidth(l); w > tc.termWidth {
+					t.Errorf("line %d width = %d (> %d): %q", i, w, tc.termWidth, l)
+				}
+				trimmed := strings.TrimSuffix(l, "...")
+				if strings.HasSuffix(trimmed, "\u200d") {
+					t.Errorf("line %d ends with dangling ZWJ before ellipsis: %q", i, l)
+				}
+			}
+
+			gotDots := strings.HasSuffix(lines[statusRow], "...")
+			if gotDots != tc.wantDots {
+				t.Errorf("status line %q ends with ellipsis = %v, want %v", lines[statusRow], gotDots, tc.wantDots)
+			}
+			if tc.wantPrefix != "" && !strings.HasPrefix(lines[statusRow], tc.wantPrefix) {
+				t.Errorf("status line %q should preserve prefix %q", lines[statusRow], tc.wantPrefix)
+			}
+		})
 	}
 }
 

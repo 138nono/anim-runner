@@ -28,7 +28,7 @@
 go install github.com/138nono/anim-runner/cmd/anim-runner@latest
 ```
 
-※ Go `1.27.4` 以降が必要です。また、`$(go env GOPATH)/bin`（`GOBIN` 設定時は `$(go env GOBIN)`）に `PATH` が通っていることを確認してください。
+※ Go `1.27.5` 以降が必要です。また、`$(go env GOPATH)/bin`（`GOBIN` 設定時は `$(go env GOBIN)`）に `PATH` が通っていることを確認してください。
 
 ### GitHub Releases からバイナリを取得
 

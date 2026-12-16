@@ -8,10 +8,10 @@
 
 | ツール | バージョン / 要件 | 用途 |
 | :--- | :--- | :--- |
-| Go | `go.mod` に準拠（現在 `1.27.4`） | ビルド・テスト |
+| Go | `go.mod` に準拠（現在 `1.27.5`） | ビルド・テスト |
 | GNU Make | 任意 | 開発タスク実行 |
 | C コンパイラ（`gcc` 等） | Race Detector 対応環境 | `go test -race` の実行 |
-| `golangci-lint` | `v2.15` 系（v2 スキーマ） | 静的解析 |
+| `golangci-lint` | `v2.16.0`（v2 スキーマ） | 静的解析 |
 | Git | 任意 | ソース管理 |
 
 > **WSL2 環境で開発する場合の注意**  
@@ -19,10 +19,10 @@
 
 ### `golangci-lint` のセットアップ
 
-`.golangci.yml` は **golangci-lint v2 スキーマ（`version: "2"`）** を採用しており、CI（`.github/workflows/ci.yml`）では `v2.15` 系を使用しています。ローカルも同一メジャー・マイナーバージョンを揃えてください。
+`.golangci.yml` は **golangci-lint v2 スキーマ（`version: "2"`）** を採用しており、CI（`.github/workflows/ci.yml`）では `v2.16.0` を使用しています。ローカルも同一バージョンを揃えてください。
 
 ```bash
-curl -sSfL https://golangci-lint.run/install.sh | sh -s -- -b "$(go env GOPATH)/bin" v2.15.0
+curl -sSfL https://golangci-lint.run/install.sh | sh -s -- -b "$(go env GOPATH)/bin" v2.16.0
 golangci-lint --version
 golangci-lint config verify
 ```
@@ -51,6 +51,7 @@ golangci-lint config verify
 ```text
 anim-runner/
 ├── .github/
+│   ├── dependabot.yml              # Go モジュール・GitHub Actions の定期更新（Dependabot）
 │   └── workflows/
 │       ├── ci.yml                  # GitHub Actions CI（fmt / vet / test -race / lint / build / cross-build）
 │       └── release.yml             # タグ Push 時の GoReleaser 自動リリース
@@ -113,7 +114,7 @@ anim-runner/
 1. `gofmt -l .` によるフォーマット差分チェック
 2. `go vet ./...`
 3. `go test -race ./...`
-4. `golangci/golangci-lint-action@v7`（`version: v2.15`）による静的解析
+4. `golangci/golangci-lint-action`（`v9.3.0`・コミット SHA ピン留め、`version: v2.16.0`）による静的解析
 5. `go build ./...`
 6. 残り 5 ターゲット（`linux/arm64`、`darwin`/`windows` の `amd64`/`arm64`）向けクロスコンパイル検証
 
