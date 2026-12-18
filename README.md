@@ -134,5 +134,12 @@ make check      # gofmt / go vet / test / golangci-lint を一括実行
 
 ## ライセンス
 
-本プロジェクトのソースコードおよびバイナリ同梱のオリジナルドット絵 GIF アセット（`assets/default_*.gif`）は、いずれも [MIT License](LICENSE) のもとで提供されます。  
+本リポジトリは、ソースコードとバイナリ同梱のデフォルト GIF アセットでライセンスを分離して管理しています。
+
+- **ソースコード**: [MIT License](LICENSE)
+- **同梱 GIF アセット（`assets/*.gif`）**: [CC BY-NC-ND 4.0](assets/LICENSE)（非営利・改変禁止）
+  - デフォルト GIF は作者のペットをモチーフに AI 生成ツールを用いて作成したオリジナルアセットであり、ルートの MIT License は適用されません。
+  - `anim-runner` のビルド・実行でのターミナル上への表示は許可されていますが、**GIF ファイル単体の抜き出し・再配布、改変・二次創作、商用利用は禁止**です。
+  - 純粋な MIT License としてフォークや商用再配布を行いたい場合は、ビルド前に `assets/` 配下の GIF ファイルを削除またはご自身の GIF ファイルへ差し替えてビルドしてください。
+
 依存するサードパーティライブラリのライセンス一覧は [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES) に記載しています。
