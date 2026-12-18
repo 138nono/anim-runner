@@ -18,7 +18,7 @@ var defaultSuccessGIF []byte
 //go:embed default_failure.gif
 var defaultFailureGIF []byte
 
-// DefaultGIF returns the embedded original pixel-art GIF bytes for the given state.
+// DefaultGIF returns the embedded default GIF bytes (see assets/LICENSE) for the given state.
 func DefaultGIF(s state.State) []byte {
 	switch s {
 	case state.LongRunning:

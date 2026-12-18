@@ -1,0 +1,90 @@
+Bundled GIF Assets License — CC BY-NC-ND 4.0
+
+Copyright (c) 2026 138nono
+
+License
+-------
+The bundled GIF assets in this directory (`default_running.gif`,
+`default_long_running.gif`, `default_success.gif`, and `default_failure.gif`)
+are licensed under the Creative Commons Attribution-NonCommercial-NoDerivatives
+4.0 International License (CC BY-NC-ND 4.0).
+
+Full legal code:
+https://creativecommons.org/licenses/by-nc-nd/4.0/legalcode
+
+About These Assets
+------------------
+These default GIF files are original assets created using AI generation tools
+based on the author's own pet. They are NOT covered by the MIT License located
+at the root of this repository.
+
+Permitted Uses
+--------------
+- Building and running `anim-runner` to display these animations in your
+  terminal.
+- Copying and redistributing the unmodified GIF assets for non-commercial
+  purposes, provided you give appropriate attribution
+  (`Copyright (c) 2026 138nono`) and include a copy of or link to
+  CC BY-NC-ND 4.0.
+
+Prohibited Uses (Without Prior Written Permission)
+--------------------------------------------------
+- Commercial use of the GIF assets (NC), including but not limited to
+  merchandise, branding, advertising, or inclusion in paid/commercial products.
+- Distributing modified, adapted, or remixed versions or derivative works of
+  the GIF assets (ND).
+- Redistributing the GIF assets without appropriate attribution and license
+  notice (BY).
+
+Note / Request (Non-binding)
+----------------------------
+Because these assets are modeled after the author's own pet, please refrain as
+a courtesy from extracting and redistributing the standalone GIF files outside
+of `anim-runner`. This request does not impose any legal restriction beyond
+CC BY-NC-ND 4.0.
+
+Note for Forks and Commercial Redistribution
+--------------------------------------------
+The source code of `anim-runner` is licensed under the MIT License. If you wish
+to fork, modify, or commercially redistribute `anim-runner` strictly under the
+MIT License, replace all four GIF files in this directory (keeping the same
+filenames) with your own GIF assets—or remove them and update `assets/embed.go`
+accordingly—and remove `assets/LICENSE` before building.
+
+================================================================================
+日本語要約 (Japanese Summary — 参考訳・法的効力は英語原文および CC 公式規約に準拠)
+================================================================================
+
+ライセンス種別:
+  Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International
+  (CC BY-NC-ND 4.0)
+  公式ライセンス本文:
+  https://creativecommons.org/licenses/by-nc-nd/4.0/legalcode
+
+アセットについて:
+  本ディレクトリに同梱されているデフォルト GIF アセット（`default_running.gif`、
+  `default_long_running.gif`、`default_success.gif`、`default_failure.gif`）は、
+  作者のペットをモチーフに AI 生成ツールを用いて作成したオリジナルアセットです。
+  リポジトリ直下の MIT License はこれらの GIF アセットには適用されません。
+
+許可される利用:
+  - `anim-runner` 本体をビルド・実行してターミナル上に表示すること
+  - 非営利目的・無改変で、適切なクレジット表記（`Copyright (c) 2026 138nono`）
+    および CC BY-NC-ND 4.0 の写しまたはリンクを付したうえで複製・共有すること
+
+禁止される利用（事前の書面による許可がない場合）:
+  - グッズ化・ブランディング・広告・有料製品への組み込み等を含む商用利用（NC）
+  - 改変・加工した画像や二次創作物の配布（ND）
+  - 適切なクレジットおよびライセンス表記のない再配布（BY）
+
+お願い（法的拘束力のない任意のお願い）:
+  本アセットは作者のペットをモチーフにしているため、`anim-runner` 本体から
+  切り離して GIF ファイル単体で抜き出し・再配布する行為は可能な限りお控え
+  ください（本お願いは CC BY-NC-ND 4.0 の範囲を超える法的制限を設けるもの
+  ではありません）。
+
+フォーク・商用再配布を行う方への案内:
+  `anim-runner` のソースコード自体は MIT License です。純粋な MIT License と
+  してフォークや商用再配布を行いたい場合は、ビルド前に本ディレクトリ内の 4 つの
+  GIF ファイルを同名のご自身の GIF ファイルへ差し替える（または削除のうえ
+  `assets/embed.go` を修正する）とともに、`assets/LICENSE` を削除してください。

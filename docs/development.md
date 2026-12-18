@@ -56,11 +56,12 @@ anim-runner/
 │       ├── ci.yml                  # GitHub Actions CI（fmt / vet / test -race / lint / build / cross-build）
 │       └── release.yml             # タグ Push 時の GoReleaser 自動リリース
 ├── assets/
+│   ├── LICENSE                     # 同梱 GIF アセット専用ライセンス（CC BY-NC-ND 4.0）
 │   ├── embed.go                    # //go:embed によるデフォルト GIF 同梱
-│   ├── default_running.gif         # オリジナルドット絵 GIF（実行中）
-│   ├── default_long_running.gif    # オリジナルドット絵 GIF（長時間実行中）
-│   ├── default_success.gif         # オリジナルドット絵 GIF（成功時）
-│   └── default_failure.gif         # オリジナルドット絵 GIF（失敗時）
+│   ├── default_running.gif         # デフォルト GIF（実行中）
+│   ├── default_long_running.gif    # デフォルト GIF（長時間実行中）
+│   ├── default_success.gif         # デフォルト GIF（成功時）
+│   └── default_failure.gif         # デフォルト GIF（失敗時）
 ├── cmd/
 │   └── anim-runner/
 │       ├── main.go                 # CLI エントリポイント（単発実行 / init bash|zsh|powershell / --hook / --version）
@@ -86,7 +87,7 @@ anim-runner/
 ├── .golangci.yml                   # golangci-lint (v2) 設定
 ├── .goreleaser.yaml                # クロスコンパイル・リリースアーカイブ設定（GoReleaser v2）
 ├── AGENTS.md                       # 設計・テスト・Git 運用ルール
-├── LICENSE                         # MIT License（ソースコードおよび同梱 GIF アセット）
+├── LICENSE                         # MIT License（ソースコード）
 ├── Makefile                        # 開発用タスク定義
 ├── README.md
 ├── THIRD_PARTY_NOTICES             # 依存ライブラリのライセンス一覧
@@ -131,7 +132,7 @@ anim-runner/
    git tag -a vX.Y.Z -m "Release vX.Y.Z"
    git push origin vX.Y.Z
    ```
-4. GitHub Actions の `Release` ワークフローが `go test -race ./...` を通過したあと、6 ターゲットのアーカイブ（`LICENSE` / `README.md` / `THIRD_PARTY_NOTICES` / `docs/config.example.toml` 同梱）と `checksums.txt` を公開します。
+4. GitHub Actions の `Release` ワークフローが `go test -race ./...` を通過したあと、6 ターゲットのアーカイブ（`LICENSE` / `assets/LICENSE` / `README.md` / `THIRD_PARTY_NOTICES` / `docs/config.example.toml` 同梱）と `checksums.txt` を公開します。
 
 ---
 

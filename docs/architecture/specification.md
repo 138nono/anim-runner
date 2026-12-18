@@ -156,13 +156,13 @@ TUIフレームワークは使用せず、ANSIエスケープシーケンスの�
 
 ### 7.3 OSS公開・ライセンス管理方針
 
-* **プロジェクトのライセンス**: **MIT License**
+* **プロジェクトのライセンス（ソースコード）**: **MIT License**
   * リポジトリ直下に `LICENSE` ファイルを配置する。
 * **サードパーティライセンス表記**:
-  * `google/go-licenses` 等を用い、依存ライブラリのライセンス一覧（`THIRD_PARTY_NOTICES`）をリリースバイナリに同梱する。
-* **同梱アセット（デフォルトGIF）の権利クリアランス**:
-  * `//go:embed` でバイナリに同梱するデフォルトGIFは、再配布問題を避けるため **自作のオリジナルドット絵アニメーション** を使用する。
-  * READMEおよびLICENSEにて、ソースコードだけでなく同梱画像アセットも MIT License（または CC0）で提供する旨を明記する。
+  * `google/go-licenses` 等を用い、依存ライブラリのライセンス一覧（`THIRD_PARTY_NOTICES`）をリリースアーカイブに同梱する。
+* **同梱アセット（デフォルトGIF）のライセンス・権利管理**:
+  * `//go:embed` でバイナリに同梱するデフォルトGIF（`assets/default_*.gif`）は、ソースコードとは分離して **CC BY-NC-ND 4.0**（非営利・改変禁止）として管理し、`assets/LICENSE` を配置する（リリースアーカイブにも同梱する）。
+  * 同梱デフォルトGIFは作者のペットをモチーフに AI 生成ツールを用いて作成したオリジナルアセットであり、ルートの MIT License は適用されない。CC BY-NC-ND 4.0 に基づき商用利用・改変物の配布・クレジットなし再配布を禁止とし（GIF 単体抜き出しの自粛は非拘束のお願いとして記載）、純粋な MIT License でフォーク・商用再配布する場合はビルド前に `assets/` 配下の 4 つの GIF ファイルを同名の別ファイルへ差し替える（または削除のうえ `assets/embed.go` を修正する）とともに `assets/LICENSE` を削除する旨を README および `assets/LICENSE` に明記する。
 
 ---
 
@@ -180,6 +180,7 @@ anim-runner/
 │       ├── signal_windows.go     # Windows 向けプレビュー端末リサイズ監視
 │       └── signal_other.go       # その他プラットフォーム向けスタブ実装
 ├── assets/
+│   ├── LICENSE                   # 同梱 GIF アセット専用ライセンス（CC BY-NC-ND 4.0）
 │   ├── embed.go                  # //go:embed によるデフォルトGIFのバイナリ同梱
 │   ├── default_running.gif       # デフォルトGIF（実行中）
 │   ├── default_long_running.gif  # デフォルトGIF（長時間実行中）
