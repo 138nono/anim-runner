@@ -31,8 +31,8 @@ Prohibited Uses (Without Prior Written Permission)
 --------------------------------------------------
 - Commercial use of the GIF assets (NC), including but not limited to
   merchandise, branding, advertising, or inclusion in paid/commercial products.
-- Modifying, adapting, remixing, or distributing derivative works from the GIF
-  assets (ND).
+- Distributing modified, adapted, or remixed versions or derivative works of
+  the GIF assets (ND).
 - Redistributing the GIF assets without appropriate attribution and license
   notice (BY).
 
@@ -74,7 +74,7 @@ accordingly—and remove `assets/LICENSE` before building.
 
 禁止される利用（事前の書面による許可がない場合）:
   - グッズ化・ブランディング・広告・有料製品への組み込み等を含む商用利用（NC）
-  - 画像の改変・加工・二次創作物の配布（ND）
+  - 改変・加工した画像や二次創作物の配布（ND）
   - 適切なクレジットおよびライセンス表記のない再配布（BY）
 
 お願い（法的拘束力のない任意のお願い）:
