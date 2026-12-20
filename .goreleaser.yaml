@@ -45,6 +45,43 @@ archives:
 checksum:
   name_template: checksums.txt
 
+homebrew_casks:
+  - name: anim-runner
+    ids:
+      - default
+    binaries:
+      - anim-runner
+    repository:
+      owner: 138nono
+      name: homebrew-tap
+      branch: main
+      token: '{{ envOrDefault "HOMEBREW_TAP_GITHUB_TOKEN" "" }}'
+    directory: Casks
+    commit_author:
+      name: goreleaserbot
+      email: bot@goreleaser.com
+    homepage: "https://github.com/138nono/anim-runner"
+    description: "CLI wrapper that renders GIF animations in the terminal footer while commands run"
+    skip_upload: '{{ if not (isEnvSet "HOMEBREW_TAP_GITHUB_TOKEN") }}true{{ else }}auto{{ end }}'
+
+scoops:
+  - name: anim-runner
+    ids:
+      - default
+    repository:
+      owner: 138nono
+      name: scoop-bucket
+      branch: main
+      token: '{{ envOrDefault "SCOOP_BUCKET_GITHUB_TOKEN" "" }}'
+    directory: bucket
+    commit_author:
+      name: goreleaserbot
+      email: bot@goreleaser.com
+    homepage: "https://github.com/138nono/anim-runner"
+    description: "CLI wrapper that renders GIF animations in the terminal footer while commands run"
+    license: "MIT AND CC-BY-NC-ND-4.0"
+    skip_upload: '{{ if not (isEnvSet "SCOOP_BUCKET_GITHUB_TOKEN") }}true{{ else }}auto{{ end }}'
+
 changelog:
   sort: asc
   use: github
