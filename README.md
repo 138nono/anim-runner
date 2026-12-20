@@ -47,7 +47,24 @@ renderer = "sixel"
 
 ## インストール
 
-### `go install`（推奨）
+### Homebrew（macOS / Linux）
+
+```bash
+brew install --cask 138nono/tap/anim-runner
+```
+
+※ Homebrew Tap リポジトリ（`138nono/homebrew-tap`）公開後に利用できます。macOS で未署名バイナリに対する Gatekeeper 警告が表示される場合は、`brew install --cask --no-quarantine 138nono/tap/anim-runner` を使用するか、システム設定から許可してください。
+
+### Scoop（Windows）
+
+```powershell
+scoop bucket add 138nono https://github.com/138nono/scoop-bucket
+scoop install 138nono/anim-runner
+```
+
+※ Scoop Bucket リポジトリ（`138nono/scoop-bucket`）公開後に利用できます。
+
+### `go install`
 
 ```bash
 go install github.com/138nono/anim-runner/cmd/anim-runner@latest
@@ -141,6 +158,21 @@ XDG Base Directory 準拠で `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_
 
 設定の雛形は [`docs/config.example.toml`](docs/config.example.toml) を参照してください。
 
+### 5. 環境・設定の診断（`doctor`）
+
+現在の端末環境（TTY 判定・端末サイズ・セルピクセル寸法・主要環境変数）、自動判定されるレンダラー（`sixel` / `kitty` / `halfblock`）と通知プロトコル、読み込まれる `config.toml` パスと設定の妥当性を一覧表示します。`halfblock` へフォールバックした場合には、その理由と高精細表示（Sixel / Kitty）を有効化するヒントもあわせて案内します。
+
+```bash
+# 現在の環境とデフォルト config.toml を診断
+anim-runner doctor
+
+# 特定の設定ファイルを検証 / DA1 端末問い合わせをスキップして診断
+anim-runner doctor --config ~/.config/anim-runner/config.toml
+anim-runner doctor --no-probe
+```
+
+※ バグ報告の Issue を作成する際は、`anim-runner doctor` の出力を添えていただけると調査がスムーズになります。
+
 ## 開発・コントリビュート
 
 ソースからのビルドやテストの基本コマンドは以下のとおりです。
@@ -152,8 +184,9 @@ make test-race  # Race Detector 付きテスト
 make check      # gofmt / go vet / test / golangci-lint を一括実行
 ```
 
-必要なツール・ディレクトリ構成・CI・リリース手順などの詳細は以下を参照してください。
+コントリビューション手順・必要なツール・ディレクトリ構成・CI・リリース手順などの詳細は以下を参照してください。
 
+- [コントリビューションガイド (`CONTRIBUTING.md`)](CONTRIBUTING.md)
 - [開発ガイド (`docs/development.md`)](docs/development.md)
 - [要件定義・設計仕様書 (`docs/architecture/specification.md`)](docs/architecture/specification.md)
 

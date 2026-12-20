@@ -51,10 +51,14 @@ golangci-lint config verify
 ```text
 anim-runner/
 ├── .github/
+│   ├── ISSUE_TEMPLATE/
+│   │   ├── bug_report.yml          # バグ報告テンプレート（日英併記）
+│   │   ├── feature_request.yml     # 機能要望テンプレート（日英併記）
+│   │   └── config.yml              # Issue テンプレート設定
 │   ├── dependabot.yml              # Go モジュール・GitHub Actions の定期更新（Dependabot）
 │   └── workflows/
-│       ├── ci.yml                  # GitHub Actions CI（fmt / vet / test -race / lint / build / cross-build）
-│       └── release.yml             # タグ Push 時の GoReleaser 自動リリース
+│       ├── ci.yml                  # GitHub Actions CI（fmt / vet / test -race / lint / build / cross-build / goreleaser check）
+│       └── release.yml             # タグ Push 時の GoReleaser 自動リリース（Homebrew / Scoop 連携対応）
 ├── assets/
 │   ├── LICENSE                     # 同梱 GIF アセット専用ライセンス（CC BY-NC-ND 4.0）
 │   ├── embed.go                    # //go:embed によるデフォルト GIF 同梱
@@ -65,6 +69,7 @@ anim-runner/
 ├── cmd/
 │   └── anim-runner/
 │       ├── main.go                 # CLI エントリポイント（単発実行 / init bash|zsh|powershell / --hook / --version）
+│       ├── doctor.go               # `anim-runner doctor` サブコマンド（端末・レンダラー・通知・設定診断）
 │       ├── preview.go              # `anim-runner preview` サブコマンド
 │       ├── signal_unix.go          # Unix 向けシグナル再送出・プレビュー端末監視
 │       ├── signal_windows.go       # Windows 向けプレビュー端末リサイズ監視
@@ -89,6 +94,7 @@ anim-runner/
 ├── .golangci.yml                   # golangci-lint (v2) 設定
 ├── .goreleaser.yaml                # クロスコンパイル・リリースアーカイブ設定（GoReleaser v2）
 ├── AGENTS.md                       # 設計・テスト・Git 運用ルール
+├── CONTRIBUTING.md                 # コントリビューションガイド（日英併記）
 ├── LICENSE                         # MIT License（ソースコード）
 ├── Makefile                        # 開発用タスク定義
 ├── README.md
@@ -121,6 +127,7 @@ anim-runner/
 4. `golangci/golangci-lint-action`（`v9.3.0`・コミット SHA ピン留め、`version: v2.16.0`）による静的解析
 5. `go build ./...`
 6. 残り 5 ターゲット（`linux/arm64`、`darwin`/`windows` の `amd64`/`arm64`）向けクロスコンパイル検証
+7. `goreleaser/goreleaser-action` による `.goreleaser.yaml` の構文・スキーマ検証（`goreleaser check`）
 
 ---
 
@@ -137,9 +144,24 @@ anim-runner/
    ```
 4. GitHub Actions の `Release` ワークフローが `go test -race ./...` を通過したあと、6 ターゲットのアーカイブ（`LICENSE` / `assets/LICENSE` / `README.md` / `README.en.md` / `THIRD_PARTY_NOTICES` / `docs/config.example.toml` 同梱）と `checksums.txt` を公開します。
 
+### Homebrew Tap / Scoop Bucket 自動更新の初回セットアップ
+
+`.goreleaser.yaml` は GoReleaser v2 の `homebrew_casks`（macOS / Linux 向け）および `scoops`（Windows 向け）を設定済みです。リポジトリシークレットが未登録のあいだは `skip_upload` により自動でスキップされるため、通常の GitHub Releases 公開を妨げません。自動更新を有効化するには以下を実施します。
+
+1. **配布用公開リポジトリを作成**:
+   - Homebrew Tap: `138nono/homebrew-tap`（デフォルトブランチ `main`、Cask は `Casks/anim-runner.rb` へ自動生成）
+   - Scoop Bucket: `138nono/scoop-bucket`（デフォルトブランチ `main`、マニフェストは `bucket/anim-runner.json` へ自動生成）
+2. **Fine-grained Personal Access Token (PAT) を発行**:
+   - 各配布用リポジトリに対して `Contents: Read and write` 権限を付与したトークンを作成します（1 つのトークンで両リポジトリを対象にしても、別々に発行しても構いません）。
+3. **GitHub Actions Secrets へ登録**（`138nono/anim-runner` の Settings → Secrets and variables → Actions）:
+   - `HOMEBREW_TAP_GITHUB_TOKEN`: `138nono/homebrew-tap` への書き込み用トークン
+   - `SCOOP_BUCKET_GITHUB_TOKEN`: `138nono/scoop-bucket` への書き込み用トークン
+4. 次回の安定版タグ（例: `v0.5.0`、プレリリースタグ除く）を Push すると、GoReleaser が各リポジトリへ Cask / Scoop マニフェストを自動コミットします。
+
 ---
 
 ## 7. 関連ドキュメント
 
+- [コントリビューションガイド (`CONTRIBUTING.md`)](../CONTRIBUTING.md)
 - [要件定義・設計仕様書 (`docs/architecture/specification.md`)](architecture/specification.md)
 - [設計・テスト・Git 運用ルール (`AGENTS.md`)](../AGENTS.md)

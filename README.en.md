@@ -47,7 +47,24 @@ Note: Do not force `renderer = "sixel"` unless `"terminal.integrated.enableImage
 
 ## Installation
 
-### `go install` (Recommended)
+### Homebrew (macOS / Linux)
+
+```bash
+brew install --cask 138nono/tap/anim-runner
+```
+
+Note: Available once the Homebrew Tap repository (`138nono/homebrew-tap`) is published. On macOS, if Gatekeeper warns about an unsigned binary, install with `brew install --cask --no-quarantine 138nono/tap/anim-runner` or allow it in System Settings.
+
+### Scoop (Windows)
+
+```powershell
+scoop bucket add 138nono https://github.com/138nono/scoop-bucket
+scoop install 138nono/anim-runner
+```
+
+Note: Available once the Scoop bucket repository (`138nono/scoop-bucket`) is published.
+
+### `go install`
 
 ```bash
 go install github.com/138nono/anim-runner/cmd/anim-runner@latest
@@ -141,6 +158,21 @@ Following the XDG Base Directory Specification, `anim-runner` loads `~/.config/a
 
 See [`docs/config.example.toml`](docs/config.example.toml) for a full template.
 
+### 5. Environment & Config Diagnostics (`doctor`)
+
+Inspect your current terminal environment (TTY status, terminal size, cell pixel dimensions, key environment variables), the auto-detected renderer (`sixel` / `kitty` / `halfblock`) and notification protocol, and the resolved `config.toml` path and validity. When `anim-runner` falls back to `halfblock`, `doctor` explains why and shows hints for enabling high-resolution Sixel / Kitty rendering.
+
+```bash
+# Diagnose the current terminal environment and default config.toml
+anim-runner doctor
+
+# Validate a specific config file or skip active DA1 terminal probing
+anim-runner doctor --config ~/.config/anim-runner/config.toml
+anim-runner doctor --no-probe
+```
+
+Tip: Including the output of `anim-runner doctor` in bug reports makes troubleshooting much faster.
+
 ## Development & Contributing
 
 Basic build and test commands from source:
@@ -152,10 +184,11 @@ make test-race  # Run tests with the race detector
 make check      # Run gofmt / go vet / test / golangci-lint
 ```
 
-For tooling requirements, repository layout, CI, and release steps (currently written in Japanese), see:
+For contributing rules, tooling requirements, repository layout, CI, and release steps, see:
 
-- [Development Guide (`docs/development.md`)](docs/development.md)
-- [Architecture Specification (`docs/architecture/specification.md`)](docs/architecture/specification.md)
+- [Contributing Guide (`CONTRIBUTING.md`)](CONTRIBUTING.md)
+- [Development Guide (`docs/development.md`)](docs/development.md) (Japanese)
+- [Architecture Specification (`docs/architecture/specification.md`)](docs/architecture/specification.md) (Japanese)
 
 ## License
 
