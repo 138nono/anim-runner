@@ -733,3 +733,40 @@ func TestNormalizeCommandNameForOS_Windows(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckGIFPaths(t *testing.T) {
+	dir := t.TempDir()
+	okGIF := filepath.Join(dir, "ok.gif")
+	if err := os.WriteFile(okGIF, []byte("GIF89a"), 0o600); err != nil {
+		t.Fatalf("write ok.gif: %v", err)
+	}
+	subDir := filepath.Join(dir, "adir")
+	if err := os.Mkdir(subDir, 0o755); err != nil {
+		t.Fatalf("mkdir adir: %v", err)
+	}
+
+	raw := `
+[default]
+running_gif = "ok.gif"
+failure_gif = "missing_fail.gif"
+
+[[log_rules]]
+name = "warn"
+pattern = "WARN"
+gif = "adir"
+
+[[commands]]
+name = "go"
+subcommands = ["test"]
+success_gif = "missing_go_ok.gif"
+`
+	cfg, err := Parse([]byte(raw), dir)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	issues := cfg.CheckGIFPaths()
+	if len(issues) != 3 {
+		t.Fatalf("CheckGIFPaths() returned %d issues (%v), want 3", len(issues), issues)
+	}
+}

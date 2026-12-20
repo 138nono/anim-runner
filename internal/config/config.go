@@ -274,6 +274,59 @@ func (c *Config) resolvePath(raw string) string {
 	return filepath.Join(c.baseDir, p)
 }
 
+// CheckGIFPaths validates that any custom GIF file paths referenced in the
+// configuration exist and are readable regular files (not directories).
+// It returns human-readable issue descriptions for any missing or unreadable paths.
+func (c *Config) CheckGIFPaths() []string {
+	if c == nil {
+		return nil
+	}
+	var issues []string
+	check := func(field, raw string) {
+		resolved := c.resolvePath(raw)
+		if resolved == "" {
+			return
+		}
+		info, err := os.Stat(resolved)
+		if err != nil {
+			issues = append(issues, fmt.Sprintf("%s (%q): %v", field, resolved, err))
+			return
+		}
+		if info.IsDir() {
+			issues = append(issues, fmt.Sprintf("%s (%q): path is a directory, expected a GIF file", field, resolved))
+			return
+		}
+		f, err := os.Open(resolved)
+		if err != nil {
+			issues = append(issues, fmt.Sprintf("%s (%q): %v", field, resolved, err))
+			return
+		}
+		_ = f.Close()
+	}
+
+	check("default.running_gif", c.Default.RunningGIF)
+	check("default.long_running_gif", c.Default.LongRunningGIF)
+	check("default.success_gif", c.Default.SuccessGIF)
+	check("default.failure_gif", c.Default.FailureGIF)
+	for i, r := range c.LogRules {
+		check(fmt.Sprintf("log_rules[%d].gif", i), r.GIF)
+	}
+	for i, cmd := range c.Commands {
+		prefix := fmt.Sprintf("commands[%d]", i)
+		if name := strings.TrimSpace(cmd.Name); name != "" {
+			prefix = fmt.Sprintf("commands[%d](%s)", i, name)
+		}
+		check(prefix+".running_gif", cmd.RunningGIF)
+		check(prefix+".long_running_gif", cmd.LongRunningGIF)
+		check(prefix+".success_gif", cmd.SuccessGIF)
+		check(prefix+".failure_gif", cmd.FailureGIF)
+		for j, r := range cmd.LogRules {
+			check(fmt.Sprintf("%s.log_rules[%d].gif", prefix, j), r.GIF)
+		}
+	}
+	return issues
+}
+
 func (c *Config) defaultTiming() state.Timing {
 	minMS := int(state.DefaultMinRunningDuration / time.Millisecond)
 	finalMS := int(state.DefaultFinalDisplayDuration / time.Millisecond)
