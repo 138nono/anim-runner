@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -261,5 +262,56 @@ func TestProbeSixel_PTYResponses(t *testing.T) {
 			t.Errorf("probeSixelUnix took %v after cancel pipe closed, expected prompt return", elapsed)
 		}
 		assertTermiosRestored(t, int(tty.Fd()), baseline)
+	})
+
+	t.Run("real SIGINT interrupts ProbeSixel, restores termios, and returns signal", func(t *testing.T) {
+		ptmx, tty, err := pty.Open()
+		if err != nil {
+			t.Fatalf("pty.Open() error = %v", err)
+		}
+		defer func() {
+			_ = ptmx.Close()
+			_ = tty.Close()
+		}()
+
+		baseline := setCookedBaseline(t, int(tty.Fd()))
+
+		sent := make(chan struct{})
+		go func() {
+			defer close(sent)
+			var acc []byte
+			buf := make([]byte, 32)
+			for len(acc) < 32 {
+				n, rerr := ptmx.Read(buf)
+				if n > 0 {
+					acc = append(acc, buf[:n]...)
+					if bytes.Contains(acc, []byte(DA1Query)) {
+						// Receiving DA1Query guarantees ProbeSixel has already registered
+						// signal.Notify and switched termios to non-canonical no-echo mode.
+						_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+						return
+					}
+				}
+				if rerr != nil {
+					return
+				}
+			}
+		}()
+
+		start := time.Now()
+		ok, sig := ProbeSixel(tty.Fd(), tty.Fd(), 500*time.Millisecond)
+		assertTermiosRestored(t, int(tty.Fd()), baseline)
+		_ = ptmx.Close()
+		<-sent
+
+		if ok {
+			t.Errorf("ProbeSixel() hasSixel = true on SIGINT, want false")
+		}
+		if sig != syscall.SIGINT {
+			t.Errorf("ProbeSixel() signal = %v, want SIGINT", sig)
+		}
+		if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
+			t.Errorf("ProbeSixel took %v after SIGINT, expected prompt return", elapsed)
+		}
 	})
 }

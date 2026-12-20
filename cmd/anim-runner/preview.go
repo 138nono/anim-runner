@@ -165,7 +165,7 @@ func runPreviewSubcommandWithStdin(args []string, stdin io.Reader, stdout, stder
 	}
 	concreteRenderer := renderer.ResolveModeWithProbe(reqRenderer, os.LookupEnv, probeSixel)
 	if probeInterrupted != nil {
-		return exitInfoFromSignal(probeInterrupted)
+		return runner.ExitInfoFromSignal(probeInterrupted)
 	}
 
 	animOpts := runner.ConfigureAnimationOptions(targetRows, concreteRenderer, ttyFD, hasTTY, termH)
@@ -243,7 +243,7 @@ func runPreviewSubcommandWithStdin(args []string, stdin io.Reader, stdout, stder
 
 	if sig != nil {
 		footer.Restore()
-		return exitInfoFromSignal(sig)
+		return runner.ExitInfoFromSignal(sig)
 	}
 
 	if len(items) > 0 {
