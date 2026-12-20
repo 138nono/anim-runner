@@ -369,7 +369,7 @@ func TestDoctor_StderrNonTTYSkipsProbe(t *testing.T) {
 	want := []string{
 		"Execution mode:  passthrough (stderr is not a TTY)",
 		"Size:            100x30 (cols x rows)",
-		"DA1 probe:       skipped (execution mode is passthrough (stderr is not a TTY))",
+		"DA1 probe:       skipped (execution mode is passthrough: stderr is not a TTY)",
 	}
 	for _, s := range want {
 		if !strings.Contains(out, s) {
@@ -500,5 +500,28 @@ pattern = "FAIL"
 	}
 	if !strings.Contains(out, "Effective:       bell (when enabled)") {
 		t.Errorf("expected '(when enabled)' on disabled notification:\n%s", out)
+	}
+}
+
+func TestDoctor_InvalidConfigWithDumbTermOmitsWhenEnabledOnOff(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.toml")
+	var stdout, stderr bytes.Buffer
+	res := runDoctorWithDeps([]string{"--config", missing, "--no-probe"}, doctorDeps{
+		stdin:      strings.NewReader(""),
+		stdout:     &stdout,
+		stderr:     &stderr,
+		lookupEnv:  testEnvLookup(map[string]string{"TERM": "dumb"}),
+		homeDir:    func() (string, error) { return t.TempDir(), nil },
+		isTerminal: func(uintptr) bool { return false },
+	})
+	if res.Code != 1 {
+		t.Fatalf("exit code = %d, want 1", res.Code)
+	}
+	out := stdout.String()
+	if strings.Contains(out, "Effective:       off (when enabled)") {
+		t.Errorf("must not append '(when enabled)' when effective notification is off:\n%s", out)
+	}
+	if !strings.Contains(out, "Effective:       off\n") {
+		t.Errorf("expected 'Effective:       off' in output:\n%s", out)
 	}
 }

@@ -219,7 +219,7 @@ func runDoctorWithDeps(args []string, deps doctorDeps) runner.ExitInfo {
 		probeSkipReason = "--no-probe specified"
 	case execMode == runner.ModePassthrough:
 		if bypassReason != "" {
-			probeSkipReason = fmt.Sprintf("execution mode is passthrough (%s)", bypassReason)
+			probeSkipReason = fmt.Sprintf("execution mode is passthrough: %s", bypassReason)
 		} else {
 			probeSkipReason = "execution mode is passthrough"
 		}
@@ -344,7 +344,11 @@ func runDoctorWithDeps(args []string, deps doctorDeps) runner.ExitInfo {
 		}
 	} else {
 		_, _ = fmt.Fprintln(w, "  Configured:      unavailable (config invalid)")
-		_, _ = fmt.Fprintf(w, "  Effective:       %s (when enabled)\n", autoNotifyDiag.Resolved)
+		if autoNotifyDiag.Resolved != terminal.NotifyOff {
+			_, _ = fmt.Fprintf(w, "  Effective:       %s (when enabled)\n", autoNotifyDiag.Resolved)
+		} else {
+			_, _ = fmt.Fprintf(w, "  Effective:       %s\n", autoNotifyDiag.Resolved)
+		}
 	}
 
 	_, _ = fmt.Fprintln(w)
