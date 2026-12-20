@@ -1,5 +1,7 @@
 # anim-runner
 
+日本語 | [English](README.en.md)
+
 `anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI ツールです。  
 子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化します。
 
@@ -19,6 +21,27 @@
 | Linux / WSL2 (Ubuntu 等) | Managed Mode（フル機能） | TrueColor 対応ターミナル推奨（Sixel は Windows Terminal v1.22+ 等で動作） |
 | macOS | Managed Mode（フル機能） | Kitty / WezTerm / iTerm2 / Ghostty 等 |
 | Windows（ネイティブ） | Managed Mode（ConPTY） | Windows 10 1809+ / Windows Terminal 推奨（ConPTY・VT 非対応環境では安全に Passthrough へフォールバック） |
+
+### IDE 統合端末で高精細表示（Sixel）を使う
+
+VS Code・Cursor・Antigravity・Windsurf などの統合端末（xterm.js ベース）は、デフォルトでは画像表示が無効のため TrueColor ハーフブロック（`halfblock`）へフォールバックします。高精細な Sixel 表示を有効にするには、IDE の `settings.json` に以下を追加してください。
+
+```json
+{
+  "terminal.integrated.enableImages": true
+}
+```
+
+設定を有効化して統合端末を再起動すると、`anim-runner` のデフォルト設定（`renderer = "auto"`）は DA1 端末問い合わせにより Sixel 対応を自動検出し、`sixel` 描画へ切り替わります。
+
+高レイテンシな Remote SSH 環境やシェルフック経由で起動時の DA1 問い合わせ往復を省きたい場合は、`~/.config/anim-runner/config.toml` で明示指定できます（実行時フラグ `--renderer sixel` でも上書き可能です）。
+
+```toml
+[default]
+renderer = "sixel"
+```
+
+※ `"terminal.integrated.enableImages": true` が無効なまま `renderer = "sixel"` を強制指定すると正しく描画されないため、必ず IDE 側の設定を有効にしたうえで利用してください。また、`tmux` / `screen` / `zellij` 配下では端末の崩れを防ぐため `auto` は安全に `halfblock` へフォールバックします。
 
 ## インストール
 
