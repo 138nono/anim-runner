@@ -803,3 +803,93 @@ func TestFormatNotifyCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestRun_AutoRendererUsesDA1Probe(t *testing.T) {
+	ideEnv := func(k string) (string, bool) {
+		switch k {
+		case "TERM":
+			return "xterm-256color", true
+		case "TERM_PROGRAM":
+			return "vscode", true
+		case "VSCODE_INJECTION":
+			return "1", true
+		default:
+			return "", false
+		}
+	}
+
+	t.Run("auto selects sixel when probe reports support in IDE terminal", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		probed := 0
+		code := Run(context.Background(), Options{
+			Command:         "sh",
+			Args:            []string{"-c", "echo ok"},
+			ForceManaged:    true,
+			RendererMode:    renderer.ModeAuto,
+			LookupEnv:       ideEnv,
+			ProbeSixel:      func() bool { probed++; return true },
+			Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &stdout, Stderr: &stderr},
+		})
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0 (stderr=%q)", code, stderr.String())
+		}
+		if probed != 1 {
+			t.Errorf("probe called %d times, want 1", probed)
+		}
+		if !strings.Contains(stdout.String(), "\x1bP0;1;q") {
+			t.Errorf("expected Sixel DCS output when DA1 probe returns true")
+		}
+	})
+
+	t.Run("auto falls back to halfblock when probe returns false", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		probed := 0
+		code := Run(context.Background(), Options{
+			Command:         "sh",
+			Args:            []string{"-c", "echo ok"},
+			ForceManaged:    true,
+			RendererMode:    renderer.ModeAuto,
+			LookupEnv:       ideEnv,
+			ProbeSixel:      func() bool { probed++; return false },
+			Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &stdout, Stderr: &stderr},
+		})
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		if probed != 1 {
+			t.Errorf("probe called %d times, want 1", probed)
+		}
+		if strings.Contains(stdout.String(), "\x1bP0;1;q") {
+			t.Errorf("unexpected Sixel DCS output when DA1 probe returns false")
+		}
+	})
+
+	t.Run("explicit renderer skips DA1 probe", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		probed := 0
+		code := Run(context.Background(), Options{
+			Command:         "sh",
+			Args:            []string{"-c", "echo ok"},
+			ForceManaged:    true,
+			RendererMode:    renderer.ModeHalfBlock,
+			LookupEnv:       ideEnv,
+			ProbeSixel:      func() bool { probed++; return true },
+			Timing:          state.Timing{MinRunning: 10 * time.Millisecond, FinalDisplay: 10 * time.Millisecond},
+			UseCustomTiming: true,
+			IO:              PassthroughIO{Stdout: &stdout, Stderr: &stderr},
+		})
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		if probed != 0 {
+			t.Errorf("explicit renderer called probe %d times, want 0", probed)
+		}
+		if strings.Contains(stdout.String(), "\x1bP0;1;q") {
+			t.Errorf("explicit halfblock emitted Sixel DCS")
+		}
+	})
+}

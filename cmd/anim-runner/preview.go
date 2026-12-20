@@ -34,6 +34,10 @@ type previewItem struct {
 }
 
 func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitInfo {
+	return runPreviewSubcommandWithStdin(args, os.Stdin, stdout, stderr)
+}
+
+func runPreviewSubcommandWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) runner.ExitInfo {
 	var (
 		stateArg    string
 		rendererRaw string
@@ -143,7 +147,16 @@ func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitIn
 	if rendererSet {
 		reqRenderer = cliRenderer
 	}
-	concreteRenderer := renderer.ResolveMode(reqRenderer, os.LookupEnv)
+	var probeSixel func() bool
+	if hasTTY && !terminal.ShouldBypassEnv(os.LookupEnv) {
+		if inFile, ok := stdin.(*os.File); ok && inFile != nil && terminal.IsTerminal(inFile.Fd()) {
+			inFD := inFile.Fd()
+			probeSixel = func() bool {
+				return terminal.ProbeSixel(inFD, ttyFD, terminal.DefaultDA1Timeout)
+			}
+		}
+	}
+	concreteRenderer := renderer.ResolveModeWithProbe(reqRenderer, os.LookupEnv, probeSixel)
 
 	animOpts := runner.ConfigureAnimationOptions(targetRows, concreteRenderer, ttyFD, hasTTY, termH)
 	preOpts := renderer.PrebakeOptions{Mode: concreteRenderer}
