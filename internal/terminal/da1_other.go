@@ -2,9 +2,12 @@
 
 package terminal
 
-import "time"
+import (
+	"os"
+	"time"
+)
 
-// ProbeSixel is a safe no-op returning false on unsupported platforms.
-func ProbeSixel(uintptr, uintptr, time.Duration) bool {
-	return false
+// ProbeSixel is a safe no-op returning (false, nil) on unsupported platforms.
+func ProbeSixel(uintptr, uintptr, time.Duration) (bool, os.Signal) {
+	return false, nil
 }

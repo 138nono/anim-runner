@@ -111,3 +111,24 @@ func TestParseDA1Sixel(t *testing.T) {
 		})
 	}
 }
+
+func TestDA1TimeoutForEnv(t *testing.T) {
+	envMap := func(m map[string]string) func(string) (string, bool) {
+		return func(k string) (string, bool) {
+			v, ok := m[k]
+			return v, ok
+		}
+	}
+
+	if got := DA1TimeoutForEnv(envMap(map[string]string{"TERM": "xterm-256color"})); got != DefaultDA1Timeout {
+		t.Errorf("local timeout = %v, want %v", got, DefaultDA1Timeout)
+	}
+	if got := DA1TimeoutForEnv(envMap(map[string]string{"SSH_CONNECTION": "   "})); got != DefaultDA1Timeout {
+		t.Errorf("blank SSH_CONNECTION timeout = %v, want %v", got, DefaultDA1Timeout)
+	}
+	for _, key := range []string{"SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"} {
+		if got := DA1TimeoutForEnv(envMap(map[string]string{key: "1"})); got != DefaultSSHDA1Timeout {
+			t.Errorf("%s timeout = %v, want %v", key, got, DefaultSSHDA1Timeout)
+		}
+	}
+}

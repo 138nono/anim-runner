@@ -106,6 +106,7 @@ func TestResolveModeWithProbe(t *testing.T) {
 			{name: "TERM=tmux-256color", env: map[string]string{"TERM": "tmux-256color"}},
 			{name: "TERM=screen-256color", env: map[string]string{"TERM": "screen-256color"}},
 			{name: "TERM=dumb", env: map[string]string{"TERM": "dumb"}},
+			{name: "TERM=dumb overrides WT_SESSION", env: map[string]string{"TERM": "dumb", "WT_SESSION": "guid"}},
 			{name: "Apple_Terminal", env: map[string]string{"TERM_PROGRAM": "Apple_Terminal"}},
 			{name: "JetBrains-JediTerm", env: map[string]string{"TERM_PROGRAM": "JetBrains-JediTerm"}},
 		}

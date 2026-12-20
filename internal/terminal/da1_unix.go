@@ -23,22 +23,27 @@ import (
 //     SIGHUP/SIGQUIT/SIGTSTP).
 //   - Checks for pre-existing unread stdin bytes (typeahead) right after entering
 //     non-canonical mode and aborts without writing or reading if any are present,
-//     preventing loss of user typeahead.
+//     preventing loss of pre-existing user typeahead.
 //   - Returns promptly once a complete DA1 response arrives or when timeout elapses.
-func ProbeSixel(inFD, outFD uintptr, timeout time.Duration) bool {
+//   - If a termination signal (SIGINT/SIGTERM/SIGHUP/SIGQUIT) interrupts the
+//     probe, ProbeSixel restores termios and returns (false, sig) so callers can
+//     abort cleanly without launching child processes. On SIGTSTP, ProbeSixel
+//     restores termios, self-stops via SIGSTOP, and returns (false, nil) upon
+//     SIGCONT (falling back to halfblock for that invocation).
+func ProbeSixel(inFD, outFD uintptr, timeout time.Duration) (bool, os.Signal) {
 	if timeout <= 0 {
 		timeout = DefaultDA1Timeout
 	}
 	if !IsForegroundTTY(inFD) || !IsForegroundTTY(outFD) {
-		return false
+		return false, nil
 	}
 	if !sameTTYDevice(int(inFD), int(outFD)) {
-		return false
+		return false, nil
 	}
 
 	cancelR, cancelW, err := os.Pipe()
 	if err != nil {
-		return false
+		return false, nil
 	}
 	var closeCancelWOnce sync.Once
 	closeCancelW := func() {
@@ -83,17 +88,15 @@ func ProbeSixel(inFD, outFD uintptr, timeout time.Duration) bool {
 	}
 
 	if caughtSig != nil {
-		if sysSig, ok := caughtSig.(syscall.Signal); ok && sysSig > 0 {
-			if sysSig == syscall.SIGTSTP {
-				_ = syscall.Kill(os.Getpid(), syscall.SIGSTOP)
-			} else {
-				_ = syscall.Kill(os.Getpid(), sysSig)
-			}
+		if sysSig, ok := caughtSig.(syscall.Signal); ok && sysSig == syscall.SIGTSTP {
+			_ = syscall.Kill(os.Getpid(), syscall.SIGSTOP)
+			// After SIGCONT resume, fall back safely to halfblock without re-probing.
+			return false, nil
 		}
-		return false
+		return false, caughtSig
 	}
 
-	return result
+	return result, nil
 }
 
 func probeSixelUnix(inFD, outFD, cancelFD int, timeout time.Duration) bool {
@@ -149,10 +152,13 @@ func probeSixelUnix(inFD, outFD, cancelFD int, timeout time.Duration) bool {
 		if n == 0 {
 			return false
 		}
-		if fds[0].Revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
+		if fds[0].Revents&(unix.POLLERR|unix.POLLNVAL) != 0 {
 			return false
 		}
 		if fds[0].Revents&unix.POLLIN == 0 {
+			if fds[0].Revents&unix.POLLHUP != 0 {
+				return false
+			}
 			continue
 		}
 

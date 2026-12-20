@@ -27,6 +27,9 @@ type winInputRecord struct {
 	ControlKeyState uint32
 }
 
+// Compile-time check that winInputRecord matches the 20-byte Win32 INPUT_RECORD ABI.
+var _ [20]byte = [unsafe.Sizeof(winInputRecord{})]byte{}
+
 var (
 	kernel32DLL                 = windows.NewLazySystemDLL("kernel32.dll")
 	procGetNumberOfConsoleInput = kernel32DLL.NewProc("GetNumberOfConsoleInputEvents")
@@ -38,15 +41,17 @@ var (
 // reports whether the terminal advertises Sixel graphics support (attribute `4`).
 //
 // Legacy consoles that do not support both ENABLE_VIRTUAL_TERMINAL_PROCESSING
-// and ENABLE_VIRTUAL_TERMINAL_INPUT return false without emitting any escape
-// sequences. Pre-existing queued key events (typeahead) also abort the probe
-// without consuming input.
-func ProbeSixel(inFD, outFD uintptr, timeout time.Duration) bool {
+// and ENABLE_VIRTUAL_TERMINAL_INPUT return (false, nil) without emitting any
+// escape sequences. Pre-existing queued key events (typeahead) also abort the
+// probe without consuming input. If os.Interrupt or SIGTERM arrives during the
+// probe, console modes are restored and (false, sig) is returned so callers can
+// abort cleanly without starting child processes.
+func ProbeSixel(inFD, outFD uintptr, timeout time.Duration) (bool, os.Signal) {
 	if timeout <= 0 {
 		timeout = DefaultDA1Timeout
 	}
 	if !IsTerminal(inFD) || !IsTerminal(outFD) {
-		return false
+		return false, nil
 	}
 
 	inHandle := windows.Handle(inFD)
@@ -54,7 +59,7 @@ func ProbeSixel(inFD, outFD uintptr, timeout time.Duration) bool {
 
 	cancelEvent, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	defer func() {
 		_ = windows.CloseHandle(cancelEvent)
@@ -64,20 +69,37 @@ func ProbeSixel(inFD, outFD uintptr, timeout time.Duration) bool {
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	stopWatch := make(chan struct{})
 	watchDone := make(chan struct{})
+	var caughtSig os.Signal
 	go func() {
 		defer close(watchDone)
 		select {
-		case <-sigCh:
+		case sig := <-sigCh:
+			caughtSig = sig
 			_ = windows.SetEvent(cancelEvent)
 		case <-stopWatch:
 		}
 	}()
-	defer func() {
-		close(stopWatch)
-		<-watchDone
-		signal.Stop(sigCh)
-	}()
 
+	result := probeSixelWindows(inFD, outFD, inHandle, outHandle, cancelEvent, timeout)
+
+	close(stopWatch)
+	<-watchDone
+	signal.Stop(sigCh)
+	if caughtSig == nil {
+		select {
+		case sig := <-sigCh:
+			caughtSig = sig
+		default:
+		}
+	}
+
+	if caughtSig != nil {
+		return false, caughtSig
+	}
+	return result, nil
+}
+
+func probeSixelWindows(inFD, outFD uintptr, inHandle, outHandle, cancelEvent windows.Handle, timeout time.Duration) bool {
 	outGuard := NewOutputGuard(outFD)
 	if err := outGuard.Enable(); err != nil {
 		return false
@@ -109,8 +131,7 @@ func ProbeSixel(inFD, outFD uintptr, timeout time.Duration) bool {
 	if err != nil || len(queryUTF16) <= 1 {
 		return false
 	}
-	var written uint32
-	if err := windows.WriteConsole(outHandle, &queryUTF16[0], uint32(len(queryUTF16)-1), &written, nil); err != nil {
+	if !writeDA1Windows(outHandle, queryUTF16[:len(queryUTF16)-1]) {
 		return false
 	}
 
@@ -135,7 +156,10 @@ func ProbeSixel(inFD, outFD uintptr, timeout time.Duration) bool {
 		}
 
 		avail, ok := winConsoleInputCount(inHandle)
-		if !ok || avail == 0 {
+		if !ok {
+			return false
+		}
+		if avail == 0 {
 			continue
 		}
 		toRead := int(avail)
@@ -173,6 +197,20 @@ func ProbeSixel(inFD, outFD uintptr, timeout time.Duration) bool {
 	return false
 }
 
+func writeDA1Windows(h windows.Handle, data []uint16) bool {
+	for len(data) > 0 {
+		var written uint32
+		if err := windows.WriteConsole(h, &data[0], uint32(len(data)), &written, nil); err != nil {
+			return false
+		}
+		if written == 0 || int(written) > len(data) {
+			return false
+		}
+		data = data[written:]
+	}
+	return true
+}
+
 func winConsoleInputCount(h windows.Handle) (uint32, bool) {
 	var count uint32
 	r1, _, _ := procGetNumberOfConsoleInput.Call(uintptr(h), uintptr(unsafe.Pointer(&count)))
@@ -181,11 +219,14 @@ func winConsoleInputCount(h windows.Handle) (uint32, bool) {
 
 func hasPendingWinKeyInput(h windows.Handle) bool {
 	count, ok := winConsoleInputCount(h)
-	if !ok || count == 0 {
+	if !ok {
+		return true
+	}
+	if count == 0 {
 		return false
 	}
 	if count > 64 {
-		count = 64
+		return true
 	}
 	recs := make([]winInputRecord, count)
 	var readCount uint32

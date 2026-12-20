@@ -2,18 +2,38 @@ package terminal
 
 import (
 	"bytes"
+	"os"
+	"strings"
 	"time"
 )
 
 const (
 	// DA1Query is the VT100/VT220 Primary Device Attributes query sequence.
 	DA1Query = "\x1b[c"
-	// DefaultDA1Timeout caps how long ProbeSixel waits for a DA1 response so
-	// unresponsive terminals never noticeably delay startup.
+	// DefaultDA1Timeout caps how long ProbeSixel waits for a DA1 response on
+	// local terminals so unresponsive terminals never noticeably delay startup.
 	DefaultDA1Timeout = 50 * time.Millisecond
+	// DefaultSSHDA1Timeout is used when SSH session variables are present so
+	// higher-RTT links do not time out prematurely and leak late DA1 replies.
+	DefaultSSHDA1Timeout = 200 * time.Millisecond
 
 	maxDA1ResponseBytes = 256
 )
+
+// DA1TimeoutForEnv returns the recommended DA1 probe timeout for the current
+// environment: DefaultSSHDA1Timeout when running over SSH (SSH_CONNECTION,
+// SSH_TTY, or SSH_CLIENT is set), and DefaultDA1Timeout locally.
+func DA1TimeoutForEnv(lookupEnv func(string) (string, bool)) time.Duration {
+	if lookupEnv == nil {
+		lookupEnv = os.LookupEnv
+	}
+	for _, key := range []string{"SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"} {
+		if v, ok := lookupEnv(key); ok && strings.TrimSpace(v) != "" {
+			return DefaultSSHDA1Timeout
+		}
+	}
+	return DefaultDA1Timeout
+}
 
 var da1Prefix = []byte("\x1b[?")
 

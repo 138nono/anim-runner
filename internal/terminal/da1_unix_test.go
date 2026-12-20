@@ -66,8 +66,8 @@ func TestProbeSixel_PTYResponses(t *testing.T) {
 			done <- buf[:n]
 		}()
 
-		if !ProbeSixel(tty.Fd(), tty.Fd(), 200*time.Millisecond) {
-			t.Errorf("ProbeSixel() = false, want true")
+		if ok, sig := ProbeSixel(tty.Fd(), tty.Fd(), 200*time.Millisecond); !ok || sig != nil {
+			t.Errorf("ProbeSixel() = (%v, %v), want (true, nil)", ok, sig)
 		}
 		assertTermiosRestored(t, int(tty.Fd()), baseline)
 
@@ -100,8 +100,8 @@ func TestProbeSixel_PTYResponses(t *testing.T) {
 		}()
 
 		start := time.Now()
-		if ProbeSixel(tty.Fd(), tty.Fd(), 400*time.Millisecond) {
-			t.Errorf("ProbeSixel() = true, want false")
+		if ok, sig := ProbeSixel(tty.Fd(), tty.Fd(), 400*time.Millisecond); ok || sig != nil {
+			t.Errorf("ProbeSixel() = (%v, %v), want (false, nil)", ok, sig)
 		}
 		elapsed := time.Since(start)
 		if elapsed > 250*time.Millisecond {
@@ -124,8 +124,8 @@ func TestProbeSixel_PTYResponses(t *testing.T) {
 		baseline := setCookedBaseline(t, int(tty.Fd()))
 
 		start := time.Now()
-		if ProbeSixel(tty.Fd(), tty.Fd(), 35*time.Millisecond) {
-			t.Errorf("ProbeSixel() = true on silent terminal, want false")
+		if ok, sig := ProbeSixel(tty.Fd(), tty.Fd(), 35*time.Millisecond); ok || sig != nil {
+			t.Errorf("ProbeSixel() = (%v, %v) on silent terminal, want (false, nil)", ok, sig)
 		}
 		elapsed := time.Since(start)
 		if elapsed > 300*time.Millisecond {
@@ -153,8 +153,8 @@ func TestProbeSixel_PTYResponses(t *testing.T) {
 		// Give the kernel PTY line discipline a moment to enqueue the bytes.
 		time.Sleep(10 * time.Millisecond)
 
-		if ProbeSixel(tty.Fd(), tty.Fd(), 100*time.Millisecond) {
-			t.Errorf("ProbeSixel() = true with pending typeahead, want false")
+		if ok, sig := ProbeSixel(tty.Fd(), tty.Fd(), 100*time.Millisecond); ok || sig != nil {
+			t.Errorf("ProbeSixel() = (%v, %v) with pending typeahead, want (false, nil)", ok, sig)
 		}
 		assertTermiosRestored(t, int(tty.Fd()), baseline)
 
@@ -201,8 +201,8 @@ func TestProbeSixel_PTYResponses(t *testing.T) {
 			_ = tty2.Close()
 		}()
 
-		if ProbeSixel(tty1.Fd(), tty2.Fd(), 50*time.Millisecond) {
-			t.Errorf("ProbeSixel(mismatched TTYs) = true, want false")
+		if ok, sig := ProbeSixel(tty1.Fd(), tty2.Fd(), 50*time.Millisecond); ok || sig != nil {
+			t.Errorf("ProbeSixel(mismatched TTYs) = (%v, %v), want (false, nil)", ok, sig)
 		}
 
 		masterPoll := []unix.PollFd{{Fd: int32(ptmx2.Fd()), Events: unix.POLLIN}}
@@ -223,8 +223,43 @@ func TestProbeSixel_PTYResponses(t *testing.T) {
 			_ = w.Close()
 		}()
 
-		if ProbeSixel(r.Fd(), w.Fd(), 50*time.Millisecond) {
-			t.Errorf("ProbeSixel(pipe) = true, want false")
+		if ok, sig := ProbeSixel(r.Fd(), w.Fd(), 50*time.Millisecond); ok || sig != nil {
+			t.Errorf("ProbeSixel(pipe) = (%v, %v), want (false, nil)", ok, sig)
 		}
+	})
+
+	t.Run("cancel pipe interrupts poll promptly and restores termios", func(t *testing.T) {
+		ptmx, tty, err := pty.Open()
+		if err != nil {
+			t.Fatalf("pty.Open() error = %v", err)
+		}
+		defer func() {
+			_ = ptmx.Close()
+			_ = tty.Close()
+		}()
+
+		baseline := setCookedBaseline(t, int(tty.Fd()))
+
+		cancelR, cancelW, err := os.Pipe()
+		if err != nil {
+			t.Fatalf("os.Pipe() error = %v", err)
+		}
+		defer func() {
+			_ = cancelR.Close()
+		}()
+
+		go func() {
+			time.Sleep(15 * time.Millisecond)
+			_ = cancelW.Close()
+		}()
+
+		start := time.Now()
+		if probeSixelUnix(int(tty.Fd()), int(tty.Fd()), int(cancelR.Fd()), 500*time.Millisecond) {
+			t.Errorf("probeSixelUnix() = true on canceled poll, want false")
+		}
+		if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
+			t.Errorf("probeSixelUnix took %v after cancel pipe closed, expected prompt return", elapsed)
+		}
+		assertTermiosRestored(t, int(tty.Fd()), baseline)
 	})
 }

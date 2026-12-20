@@ -147,16 +147,26 @@ func runPreviewSubcommandWithStdin(args []string, stdin io.Reader, stdout, stder
 	if rendererSet {
 		reqRenderer = cliRenderer
 	}
+	var probeInterrupted os.Signal
 	var probeSixel func() bool
 	if hasTTY && !terminal.ShouldBypassEnv(os.LookupEnv) {
 		if inFile, ok := stdin.(*os.File); ok && inFile != nil && terminal.IsTerminal(inFile.Fd()) {
 			inFD := inFile.Fd()
+			probeTimeout := terminal.DA1TimeoutForEnv(os.LookupEnv)
 			probeSixel = func() bool {
-				return terminal.ProbeSixel(inFD, ttyFD, terminal.DefaultDA1Timeout)
+				ok, sig := terminal.ProbeSixel(inFD, ttyFD, probeTimeout)
+				if sig != nil {
+					probeInterrupted = sig
+					return false
+				}
+				return ok
 			}
 		}
 	}
 	concreteRenderer := renderer.ResolveModeWithProbe(reqRenderer, os.LookupEnv, probeSixel)
+	if probeInterrupted != nil {
+		return exitInfoFromSignal(probeInterrupted)
+	}
 
 	animOpts := runner.ConfigureAnimationOptions(targetRows, concreteRenderer, ttyFD, hasTTY, termH)
 	preOpts := renderer.PrebakeOptions{Mode: concreteRenderer}

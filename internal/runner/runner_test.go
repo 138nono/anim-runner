@@ -3,7 +3,9 @@ package runner
 import (
 	"bytes"
 	"context"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -491,6 +493,15 @@ func TestRunPassthroughResult_SignaledChildReportsSignal(t *testing.T) {
 	}
 	if res.Signal != 15 {
 		t.Errorf("Signal = %d, want SIGTERM (15)", res.Signal)
+	}
+
+	termInfo := ExitInfoFromSignal(syscall.SIGTERM)
+	if termInfo.Code != 143 {
+		t.Errorf("ExitInfoFromSignal(SIGTERM).Code = %d, want 143", termInfo.Code)
+	}
+	intInfo := ExitInfoFromSignal(os.Interrupt)
+	if intInfo.Code != 130 {
+		t.Errorf("ExitInfoFromSignal(Interrupt).Code = %d, want 130", intInfo.Code)
 	}
 }
 

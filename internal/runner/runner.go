@@ -114,15 +114,25 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 		}
 	}
 
+	var probeInterrupted os.Signal
 	probeSixel := opts.ProbeSixel
 	if probeSixel == nil && hasTTY && inFile != nil && terminal.IsTerminal(inFile.Fd()) {
 		inFD := inFile.Fd()
+		probeTimeout := terminal.DA1TimeoutForEnv(opts.LookupEnv)
 		probeSixel = func() bool {
-			return terminal.ProbeSixel(inFD, ttyFD, terminal.DefaultDA1Timeout)
+			ok, sig := terminal.ProbeSixel(inFD, ttyFD, probeTimeout)
+			if sig != nil {
+				probeInterrupted = sig
+				return false
+			}
+			return ok
 		}
 	}
 
 	concreteRenderer := renderer.ResolveModeWithProbe(opts.RendererMode, opts.LookupEnv, probeSixel)
+	if probeInterrupted != nil {
+		return ExitInfoFromSignal(probeInterrupted)
+	}
 	anims, err := loadAnimations(opts, concreteRenderer, ttyFD, hasTTY, termH, warnOut)
 	if err != nil && concreteRenderer != renderer.ModeHalfBlock {
 		// Fall back to halfblock before giving up to Passthrough Mode.
