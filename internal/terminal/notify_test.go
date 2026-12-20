@@ -211,3 +211,75 @@ func TestFooterRegion_WriteNotification(t *testing.T) {
 		t.Errorf("expected post-Finish OSC 9 notification in output: %q", got)
 	}
 }
+
+func TestDiagnoseNotifyMode(t *testing.T) {
+	env := func(m map[string]string) func(string) (string, bool) {
+		return func(k string) (string, bool) {
+			v, ok := m[k]
+			return v, ok
+		}
+	}
+
+	tests := []struct {
+		name       string
+		mode       NotifyMode
+		vars       map[string]string
+		wantMode   NotifyMode
+		wantSubstr string
+	}{
+		{
+			name:       "explicit osc9",
+			mode:       NotifyOSC9,
+			vars:       map[string]string{},
+			wantMode:   NotifyOSC9,
+			wantSubstr: "explicitly",
+		},
+		{
+			name:       "windows terminal auto note",
+			mode:       NotifyAuto,
+			vars:       map[string]string{"WT_SESSION": "guid-123"},
+			wantMode:   NotifyBell,
+			wantSubstr: "WT_SESSION",
+		},
+		{
+			name:       "kitty osc99",
+			mode:       NotifyAuto,
+			vars:       map[string]string{"KITTY_WINDOW_ID": "1"},
+			wantMode:   NotifyOSC99,
+			wantSubstr: "KITTY_WINDOW_ID",
+		},
+		{
+			name:       "dumb terminal off",
+			mode:       NotifyAuto,
+			vars:       map[string]string{"TERM": "dumb"},
+			wantMode:   NotifyOff,
+			wantSubstr: "dumb",
+		},
+		{
+			name:       "antigravity IDE overrides inherited kitty",
+			mode:       NotifyAuto,
+			vars:       map[string]string{"TERM_PROGRAM": "antigravity", "KITTY_WINDOW_ID": "1"},
+			wantMode:   NotifyBell,
+			wantSubstr: "antigravity",
+		},
+		{
+			name:       "windsurf IDE overrides inherited kitty",
+			mode:       NotifyAuto,
+			vars:       map[string]string{"TERM_PROGRAM": "Windsurf", "KITTY_WINDOW_ID": "1"},
+			wantMode:   NotifyBell,
+			wantSubstr: "Windsurf",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := DiagnoseNotifyMode(tc.mode, env(tc.vars))
+			if d.Resolved != tc.wantMode {
+				t.Errorf("DiagnoseNotifyMode().Resolved = %q, want %q", d.Resolved, tc.wantMode)
+			}
+			if !strings.Contains(d.Detail, tc.wantSubstr) {
+				t.Errorf("DiagnoseNotifyMode().Detail = %q, want substring %q", d.Detail, tc.wantSubstr)
+			}
+		})
+	}
+}

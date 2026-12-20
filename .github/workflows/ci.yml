@@ -56,3 +56,10 @@ jobs:
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/anim-runner
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/anim-runner
           CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -o /dev/null ./cmd/anim-runner
+
+      - name: Check GoReleaser configuration
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.6
+          args: check

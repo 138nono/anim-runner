@@ -1,0 +1,41 @@
+name: Feature Request / 機能要望
+description: Suggest an enhancement or new feature / 新機能や改善案を提案します
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for suggesting an improvement! You can write in English or Japanese.
+        改善・新機能のご提案ありがとうございます！日本語・英語どちらでも記入できます。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case / 解決したい課題・ユースケース
+      description: Describe the workflow or pain point this feature would address. / どのような場面で困っているか、解決したい課題を教えてください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution / 提案する機能・解決策
+      description: Describe how you envision this feature working (CLI flags, config keys, behavior, etc.). / 期待する仕様（CLI フラグ、config.toml の項目、挙動など）を記載してください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered / 検討した代替案
+      description: Any workarounds or alternative designs you considered. / 代替案や現在の回避策があれば記載してください。
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context / 補足情報
+      description: Links, references, or terminal details if applicable. / 参考リンクや関連端末情報などがあれば記載してください。
+    validations:
+      required: false

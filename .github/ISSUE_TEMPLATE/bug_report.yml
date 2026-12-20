@@ -1,0 +1,69 @@
+name: Bug Report / バグ報告
+description: Report a bug or unexpected behavior / バグや想定外の挙動を報告します
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug! You can write in English or Japanese.
+        バグのご報告ありがとうございます！日本語・英語どちらでも記入できます。
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description / 問題の概要
+      description: Briefly describe what happened. / 発生した問題を簡潔に記載してください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce / 再現手順
+      description: Command(s) and steps to reproduce the issue. / 問題を再現するためのコマンドや手順を記載してください。
+      placeholder: |
+        1. Run `anim-runner -- go test ./...`
+        2. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior / 期待する動作と実際の動作
+      description: What did you expect to happen, and what actually happened? / 期待した動作と実際に起きた動作を記載してください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: "`anim-runner doctor` Output / `anim-runner doctor` の出力"
+      description: |
+        Please run `anim-runner doctor` in the affected terminal and paste the output below.
+        Review and redact any sensitive paths or environment details before posting.
+        問題が発生する端末で `anim-runner doctor` を実行し、出力を貼り付けてください（機密情報や公開したくないパスが含まれる場合は事前にマスクしてください）。
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment / 実行環境
+      description: OS, terminal emulator, shell, and `anim-runner --version`. / OS・ターミナル・シェル・`anim-runner --version` の出力を記載してください。
+      placeholder: |
+        - OS: (e.g. Ubuntu 24.04 on WSL2 / macOS 15 / Windows 11)
+        - Terminal: (e.g. Windows Terminal v1.22 / VS Code Integrated Terminal / Ghostty / WezTerm)
+        - Shell: (e.g. bash / zsh / PowerShell)
+        - anim-runner version: (output of `anim-runner --version`)
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context / 補足情報
+      description: Relevant `config.toml` snippets, screenshots, or logs (redact secrets). / 関連する `config.toml` やログ、スクリーンショット等があれば記載してください。
+    validations:
+      required: false

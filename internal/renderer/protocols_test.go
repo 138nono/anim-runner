@@ -380,3 +380,122 @@ func TestPrebakeAndCompose_KittyChunkingPreAllocationAndNarrowCleanup(t *testing
 		t.Errorf("narrow kitty fallback must prepend KittyCleanupSeq, got %q", narrow)
 	}
 }
+
+func TestDiagnoseModeWithProbe(t *testing.T) {
+	envMap := func(m map[string]string) func(string) (string, bool) {
+		return func(k string) (string, bool) {
+			v, ok := m[k]
+			return v, ok
+		}
+	}
+
+	tests := []struct {
+		name        string
+		mode        Mode
+		env         map[string]string
+		probe       func() bool
+		wantMode    Mode
+		wantReason  ReasonCode
+		wantProbed  bool
+		wantProbeOK bool
+	}{
+		{
+			name:       "explicit halfblock",
+			mode:       ModeHalfBlock,
+			env:        map[string]string{"KITTY_WINDOW_ID": "1"},
+			wantMode:   ModeHalfBlock,
+			wantReason: ReasonExplicit,
+		},
+		{
+			name:       "tmux multiplexer",
+			mode:       ModeAuto,
+			env:        map[string]string{"TMUX": "/tmp/tmux-1000/default,1,0"},
+			probe:      func() bool { return true },
+			wantMode:   ModeHalfBlock,
+			wantReason: ReasonMultiplexer,
+		},
+		{
+			name:       "apple terminal non-graphics",
+			mode:       ModeAuto,
+			env:        map[string]string{"TERM_PROGRAM": "Apple_Terminal"},
+			probe:      func() bool { return true },
+			wantMode:   ModeHalfBlock,
+			wantReason: ReasonNonGraphicsTerm,
+		},
+		{
+			name:        "vscode with DA1 sixel true",
+			mode:        ModeAuto,
+			env:         map[string]string{"TERM_PROGRAM": "vscode"},
+			probe:       func() bool { return true },
+			wantMode:    ModeSixel,
+			wantReason:  ReasonIDEDetectedSixel,
+			wantProbed:  true,
+			wantProbeOK: true,
+		},
+		{
+			name:        "vscode with DA1 sixel false",
+			mode:        ModeAuto,
+			env:         map[string]string{"TERM_PROGRAM": "vscode"},
+			probe:       func() bool { return false },
+			wantMode:    ModeHalfBlock,
+			wantReason:  ReasonIDEFallback,
+			wantProbed:  true,
+			wantProbeOK: false,
+		},
+		{
+			name:       "vscode without probe",
+			mode:       ModeAuto,
+			env:        map[string]string{"VSCODE_INJECTION": "1"},
+			wantMode:   ModeHalfBlock,
+			wantReason: ReasonIDEFallback,
+			wantProbed: false,
+		},
+		{
+			name:       "kitty env",
+			mode:       ModeAuto,
+			env:        map[string]string{"KITTY_WINDOW_ID": "1"},
+			wantMode:   ModeKitty,
+			wantReason: ReasonEnvKitty,
+		},
+		{
+			name:       "wt session env",
+			mode:       ModeAuto,
+			env:        map[string]string{"WT_SESSION": "guid"},
+			wantMode:   ModeSixel,
+			wantReason: ReasonEnvSixel,
+		},
+		{
+			name:        "unknown env with DA1 sixel true",
+			mode:        ModeAuto,
+			env:         map[string]string{"TERM": "xterm-256color"},
+			probe:       func() bool { return true },
+			wantMode:    ModeSixel,
+			wantReason:  ReasonDA1Sixel,
+			wantProbed:  true,
+			wantProbeOK: true,
+		},
+		{
+			name:        "unknown env with DA1 sixel false",
+			mode:        ModeAuto,
+			env:         map[string]string{"TERM": "xterm-256color"},
+			probe:       func() bool { return false },
+			wantMode:    ModeHalfBlock,
+			wantReason:  ReasonUnknownFallback,
+			wantProbed:  true,
+			wantProbeOK: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := DiagnoseModeWithProbe(tc.mode, envMap(tc.env), tc.probe)
+			if d.Resolved != tc.wantMode || d.Reason != tc.wantReason || d.Probed != tc.wantProbed || d.ProbeOK != tc.wantProbeOK {
+				t.Errorf("DiagnoseModeWithProbe() = %+v, want mode=%q reason=%q probed=%v probeOK=%v",
+					d, tc.wantMode, tc.wantReason, tc.wantProbed, tc.wantProbeOK)
+			}
+			if strings.TrimSpace(d.Detail) == "" {
+				t.Errorf("DiagnoseModeWithProbe().Detail should not be empty")
+			}
+		})
+	}
+}

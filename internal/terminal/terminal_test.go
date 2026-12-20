@@ -3,6 +3,7 @@ package terminal
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,52 @@ func TestShouldBypassEnv(t *testing.T) {
 			}
 			if got := ShouldBypassEnv(lookup); got != tc.want {
 				t.Errorf("ShouldBypassEnv() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBypassEnvReasons(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want []string
+	}{
+		{
+			name: "no bypass vars",
+			env:  map[string]string{"TERM": "xterm-256color", "CI": "false", "ANIM_RUNNER_DISABLE": "0"},
+			want: nil,
+		},
+		{
+			name: "CI zero ignored",
+			env:  map[string]string{"CI": "0"},
+			want: nil,
+		},
+		{
+			name: "dumb terminal only",
+			env:  map[string]string{"TERM": "DUMB"},
+			want: []string{`TERM="dumb"`},
+		},
+		{
+			name: "all bypass vars preserve deterministic order",
+			env: map[string]string{
+				"TERM":                "dumb",
+				"CI":                  "true",
+				"ANIM_RUNNER_DISABLE": "1",
+			},
+			want: []string{"ANIM_RUNNER_DISABLE is set", "CI is set", `TERM="dumb"`},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			lookup := func(k string) (string, bool) {
+				v, ok := tc.env[k]
+				return v, ok
+			}
+			got := BypassEnvReasons(lookup)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("BypassEnvReasons() = %#v, want %#v", got, tc.want)
 			}
 		})
 	}

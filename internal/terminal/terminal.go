@@ -53,20 +53,28 @@ func MaxAnimationRows(termHeight, fallback int) int {
 	return maxRows
 }
 
-// ShouldBypassEnv reports whether environment variables indicate a non-interactive
-// or unsupported terminal where animation should be bypassed automatically.
-func ShouldBypassEnv(lookupEnv func(string) (string, bool)) bool {
+// BypassEnvReasons returns human-readable reasons why environment variables
+// instruct anim-runner to bypass Managed Mode. An empty slice means no bypass
+// environment variable is active.
+func BypassEnvReasons(lookupEnv func(string) (string, bool)) []string {
 	if lookupEnv == nil {
 		lookupEnv = os.LookupEnv
 	}
+	var reasons []string
+	if v, ok := lookupEnv("ANIM_RUNNER_DISABLE"); ok && strings.TrimSpace(v) != "" && strings.TrimSpace(v) != "0" {
+		reasons = append(reasons, "ANIM_RUNNER_DISABLE is set")
+	}
 	if v, ok := lookupEnv("CI"); ok && strings.TrimSpace(v) != "" && strings.ToLower(strings.TrimSpace(v)) != "false" && strings.TrimSpace(v) != "0" {
-		return true
+		reasons = append(reasons, "CI is set")
 	}
 	if v, ok := lookupEnv("TERM"); ok && strings.EqualFold(strings.TrimSpace(v), "dumb") {
-		return true
+		reasons = append(reasons, `TERM="dumb"`)
 	}
-	if v, ok := lookupEnv("ANIM_RUNNER_DISABLE"); ok && strings.TrimSpace(v) != "" && strings.TrimSpace(v) != "0" {
-		return true
-	}
-	return false
+	return reasons
+}
+
+// ShouldBypassEnv reports whether environment variables indicate a non-interactive
+// or unsupported terminal where animation should be bypassed automatically.
+func ShouldBypassEnv(lookupEnv func(string) (string, bool)) bool {
+	return len(BypassEnvReasons(lookupEnv)) > 0
 }

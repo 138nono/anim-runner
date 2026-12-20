@@ -39,12 +39,34 @@ func ParseNotifyMode(raw string) (NotifyMode, error) {
 	}
 }
 
+// NotifyDiagnosis describes the resolved notification protocol together with why it was chosen.
+type NotifyDiagnosis struct {
+	Requested NotifyMode
+	Resolved  NotifyMode
+	Detail    string
+}
+
 // ResolveNotifyMode resolves NotifyAuto into a concrete safe notification protocol
 // using non-blocking environment inspection, or returns explicit concrete modes directly.
 func ResolveNotifyMode(mode NotifyMode, lookupEnv func(string) (string, bool)) NotifyMode {
-	switch mode {
+	return DiagnoseNotifyMode(mode, lookupEnv).Resolved
+}
+
+// DiagnoseNotifyMode performs the same resolution as ResolveNotifyMode and
+// returns structured details explaining why the notification protocol was selected.
+func DiagnoseNotifyMode(mode NotifyMode, lookupEnv func(string) (string, bool)) NotifyDiagnosis {
+	requested := mode
+	if requested == "" {
+		requested = NotifyAuto
+	}
+
+	switch requested {
 	case NotifyOff, NotifyBell, NotifyOSC9, NotifyOSC99:
-		return mode
+		return NotifyDiagnosis{
+			Requested: requested,
+			Resolved:  requested,
+			Detail:    fmt.Sprintf("explicitly configured as %q", requested),
+		}
 	}
 
 	if lookupEnv == nil {
@@ -56,37 +78,53 @@ func ResolveNotifyMode(mode NotifyMode, lookupEnv func(string) (string, bool)) N
 		return strings.TrimSpace(v)
 	}
 
-	termVal := strings.ToLower(get("TERM"))
-	termProg := strings.ToLower(get("TERM_PROGRAM"))
+	termRaw := get("TERM")
+	termProgRaw := get("TERM_PROGRAM")
+	termVal := strings.ToLower(termRaw)
+	termProg := strings.ToLower(termProgRaw)
 
 	if termVal == "dumb" {
-		return NotifyOff
+		return NotifyDiagnosis{
+			Requested: requested,
+			Resolved:  NotifyOff,
+			Detail:    `TERM="dumb" disables terminal notifications`,
+		}
 	}
 
 	// Guard against terminal multiplexers and IDE integrated terminals where raw
 	// OSC 9 / OSC 99 sequences are dropped or may leak without passthrough.
 	// Fall back safely to BEL (\a).
-	if get("TMUX") != "" ||
-		get("STY") != "" ||
-		get("ZELLIJ") != "" ||
-		strings.HasPrefix(termVal, "tmux") ||
-		strings.HasPrefix(termVal, "screen") ||
-		get("VSCODE_INJECTION") != "" ||
-		termProg == "vscode" ||
-		termProg == "cursor" ||
-		termProg == "apple_terminal" ||
-		termProg == "jetbrains-jediterm" {
-		return NotifyBell
+	switch {
+	case get("TMUX") != "":
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyBell, Detail: "TMUX is set; falling back safely to bell"}
+	case get("STY") != "":
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyBell, Detail: "STY is set (GNU screen); falling back safely to bell"}
+	case get("ZELLIJ") != "":
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyBell, Detail: "ZELLIJ is set; falling back safely to bell"}
+	case strings.HasPrefix(termVal, "tmux"):
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyBell, Detail: fmt.Sprintf("TERM=%q indicates tmux; falling back safely to bell", termRaw)}
+	case strings.HasPrefix(termVal, "screen"):
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyBell, Detail: fmt.Sprintf("TERM=%q indicates screen; falling back safely to bell", termRaw)}
+	case get("VSCODE_INJECTION") != "":
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyBell, Detail: "VSCODE_INJECTION is set; falling back safely to bell"}
+	case termProg == "vscode" || termProg == "cursor" || termProg == "antigravity" || termProg == "windsurf" || termProg == "apple_terminal" || termProg == "jetbrains-jediterm":
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyBell, Detail: fmt.Sprintf("TERM_PROGRAM=%q; falling back safely to bell", termProgRaw)}
 	}
 
 	// Kitty Desktop Notification Protocol (OSC 99).
-	if get("KITTY_WINDOW_ID") != "" ||
-		termVal == "xterm-kitty" ||
-		get("GHOSTTY_RESOURCES_DIR") != "" ||
-		termVal == "xterm-ghostty" ||
-		termProg == "ghostty" ||
-		strings.HasPrefix(termVal, "foot") {
-		return NotifyOSC99
+	switch {
+	case get("KITTY_WINDOW_ID") != "":
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyOSC99, Detail: "KITTY_WINDOW_ID is set (Kitty OSC 99)"}
+	case termVal == "xterm-kitty":
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyOSC99, Detail: fmt.Sprintf("TERM=%q (Kitty OSC 99)", termRaw)}
+	case get("GHOSTTY_RESOURCES_DIR") != "":
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyOSC99, Detail: "GHOSTTY_RESOURCES_DIR is set (OSC 99)"}
+	case termVal == "xterm-ghostty":
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyOSC99, Detail: fmt.Sprintf("TERM=%q (OSC 99)", termRaw)}
+	case termProg == "ghostty":
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyOSC99, Detail: fmt.Sprintf("TERM_PROGRAM=%q (OSC 99)", termProgRaw)}
+	case strings.HasPrefix(termVal, "foot"):
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyOSC99, Detail: fmt.Sprintf("TERM=%q (OSC 99)", termRaw)}
 	}
 
 	// ConEmu / iTerm2 style OSC 9 notifications.
@@ -94,15 +132,26 @@ func ResolveNotifyMode(mode NotifyMode, lookupEnv func(string) (string, bool)) N
 	// but many builds silently drop plain OSC 9;<message> toasts; therefore
 	// auto falls back safely to BEL on Windows Terminal and osc9 remains
 	// available via explicit configuration (--notify-protocol osc9).
-	if termProg == "iterm.app" ||
-		termProg == "wezterm" ||
-		termProg == "mintty" {
-		return NotifyOSC9
+	switch termProg {
+	case "iterm.app", "wezterm", "mintty":
+		return NotifyDiagnosis{Requested: requested, Resolved: NotifyOSC9, Detail: fmt.Sprintf("TERM_PROGRAM=%q (OSC 9)", termProgRaw)}
+	}
+
+	if get("WT_SESSION") != "" {
+		return NotifyDiagnosis{
+			Requested: requested,
+			Resolved:  NotifyBell,
+			Detail:    `WT_SESSION is set (auto falls back safely to bell; set notify_protocol = "osc9" to force OSC 9)`,
+		}
 	}
 
 	// Unknown terminal: fall back to standard BEL so unsupported terminals never
 	// render garbled OSC text.
-	return NotifyBell
+	return NotifyDiagnosis{
+		Requested: requested,
+		Resolved:  NotifyBell,
+		Detail:    "no OSC 9/99 terminal matched; falling back safely to bell",
+	}
 }
 
 // FormatNotification formats a terminal notification escape sequence for the
