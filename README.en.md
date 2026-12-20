@@ -41,7 +41,7 @@ If you want to skip the startup DA1 round-trip (for example, over high-latency R
 renderer = "sixel"
 ```
 
-Note: Do not force `renderer = "sixel"` unless `"terminal.integrated.enableImages": true` is enabled in your IDE, or the image will not render properly. Inside terminal multiplexers (`tmux`, `screen`, `zellij`), `auto` safely falls back to `halfblock` to avoid terminal corruption.
+Note: Do not force `renderer = "sixel"` unless `"terminal.integrated.enableImages": true` is enabled in your IDE, or the image will not render properly (pinning `sixel` under `[default]` also bypasses auto-fallback in non-Sixel terminals and multiplexers). With `renderer = "auto"`, `anim-runner` safely falls back to `halfblock` inside terminal multiplexers (e.g., `tmux`, `screen`, `zellij`) and unsupported terminals to avoid terminal corruption.
 
 ## Installation
 
@@ -162,7 +162,7 @@ This repository separates the license of the source code from the bundled defaul
 - **Source code**: [MIT License](LICENSE)
 - **Bundled GIF assets (`assets/*.gif`)**: [CC BY-NC-ND 4.0](assets/LICENSE) (Attribution-NonCommercial-NoDerivatives)
   - The default GIFs are original assets created with AI generation tools based on the author's own pet, and are **not** covered by the root MIT License.
-  - Building and running `anim-runner` to display them, as well as non-commercial, unmodified redistribution with attribution under CC BY-NC-ND 4.0, is permitted. **Commercial use (NC), distribution of derivative works (ND), and redistribution without attribution (BY) are prohibited** (and because they are modeled after the author's pet, we also kindly ask you not to extract and redistribute the GIFs standalone).
+  - Building and running `anim-runner` to display them, as well as non-commercial, unmodified redistribution with attribution under CC BY-NC-ND 4.0, is permitted. **Commercial use (NC), distribution of derivative works (ND), and redistribution without attribution (BY) are prohibited**. Separately, because the GIFs are modeled after the author's pet, we kindly ask (as a non-binding courtesy, imposing no legal restriction beyond CC BY-NC-ND 4.0) that you refrain from extracting and redistributing them as standalone files.
   - If you wish to fork or redistribute commercially under a pure MIT License, replace the four GIF files under `assets/` with your own identically named GIFs (or remove them and update `assets/embed.go`) and delete `assets/LICENSE` before building.
 
 Third-party Go module licenses are listed in [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES).

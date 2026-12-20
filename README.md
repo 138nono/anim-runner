@@ -7,7 +7,7 @@
 
 ## 主な特徴
 
-- **透過的な実行**: PTY 経由で出力と終了コードをそのまま維持。非 TTY・パイプ・リダイレクト・CI 環境や代表的な対話型コマンド（`vim` / `ssh` / `less` 等）では自動的に素通し（Passthrough Mode）へフォールバックします。
+- **透過的な実行**: PTY（Unix）/ ConPTY（Windows）経由で出力と終了コードをそのまま維持。非 TTY・パイプ・リダイレクト・CI 環境や代表的な対話型コマンド（`vim` / `ssh` / `less` 等）では自動的に素通し（Passthrough Mode）へフォールバックします。
 - **同梱 GIF & カスタム GIF 対応**: デフォルトのオリジナル GIF（`running` / `long_running` / `success` / `failure` の 4 ステート）をバイナリに同梱。設定ファイルやフラグで手元の GIF へ差し替え可能です。
 - **マルチレンダラー**: TrueColor ハーフブロック（`halfblock`）、Sixel（`sixel`）、Kitty グラフィックスプロトコル（`kitty`）に対応し、デフォルトの `auto` で環境変数と DA1 端末問い合わせにより自動判定します（画像表示有効な IDE 統合端末や WSL2/SSH 経由の Windows Terminal でも Sixel を自動検出。高レイテンシな SSH 環境やシェルフック経由で起動時の問い合わせ往復を完全に省きたい場合は `config.toml` で `renderer` を明示指定できます）。
 - **透過シェルフック**: `bash` / `zsh` / `PowerShell` 向けのフックを生成し、普段どおり `go test` や `docker build` を叩くだけで自動適用できます。
@@ -41,7 +41,7 @@ VS Code・Cursor・Antigravity・Windsurf などの統合端末（xterm.js ベ�
 renderer = "sixel"
 ```
 
-※ `"terminal.integrated.enableImages": true` が無効なまま `renderer = "sixel"` を強制指定すると正しく描画されないため、必ず IDE 側の設定を有効にしたうえで利用してください。また、`tmux` / `screen` / `zellij` 配下では端末の崩れを防ぐため `auto` は安全に `halfblock` へフォールバックします。
+※ `"terminal.integrated.enableImages": true` が無効なまま `renderer = "sixel"` を強制指定すると正しく描画されないため、必ず IDE 側の設定を有効にしたうえで利用してください（`[default]` で `sixel` を固定した場合は非対応端末や `tmux` 等でも自動フォールバックしません）。なお、`renderer = "auto"` のまま利用すれば、`tmux` / `screen` / `zellij` 配下や非対応端末等では端末の崩れを防ぐため安全に `halfblock` へフォールバックします。
 
 ## インストール
 
