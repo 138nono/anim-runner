@@ -9,7 +9,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/138nono/anim-runner/internal/runner"
 	"github.com/138nono/anim-runner/internal/terminal"
 )
 
@@ -28,19 +27,6 @@ func reraiseSignal(sig syscall.Signal) {
 
 func previewInterruptSignals() []os.Signal {
 	return []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
-}
-
-func exitInfoFromSignal(sig os.Signal) runner.ExitInfo {
-	if sysSig, ok := sig.(syscall.Signal); ok && sysSig > 0 {
-		return runner.ExitInfo{
-			Code:   128 + int(sysSig),
-			Signal: sysSig,
-		}
-	}
-	return runner.ExitInfo{
-		Code:   128 + int(syscall.SIGINT),
-		Signal: syscall.SIGINT,
-	}
 }
 
 func watchPreviewTerminal(ttyFD uintptr, hasTTY bool, footer *terminal.FooterRegion) func() {

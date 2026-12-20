@@ -70,6 +70,143 @@ func TestParseAndResolveMode(t *testing.T) {
 	}
 }
 
+func TestResolveModeWithProbe(t *testing.T) {
+	envMap := func(m map[string]string) func(string) (string, bool) {
+		return func(k string) (string, bool) {
+			v, ok := m[k]
+			return v, ok
+		}
+	}
+
+	t.Run("explicit modes bypass probe", func(t *testing.T) {
+		called := 0
+		probe := func() bool {
+			called++
+			return true
+		}
+		for _, m := range []Mode{ModeHalfBlock, ModeSixel, ModeKitty} {
+			if got := ResolveModeWithProbe(m, envMap(nil), probe); got != m {
+				t.Errorf("ResolveModeWithProbe(%q) = %q, want %q", m, got, m)
+			}
+		}
+		if called != 0 {
+			t.Errorf("probe called %d times for explicit modes, want 0", called)
+		}
+	})
+
+	t.Run("multiplexers and known non-graphics terminals bypass probe", func(t *testing.T) {
+		blocked := []struct {
+			name string
+			env  map[string]string
+		}{
+			{name: "tmux", env: map[string]string{"TMUX": "/tmp/tmux-1000/default,1,0"}},
+			{name: "tmux inside vscode", env: map[string]string{"TMUX": "1", "TERM_PROGRAM": "vscode", "VSCODE_INJECTION": "1"}},
+			{name: "screen", env: map[string]string{"STY": "1234.pts-0"}},
+			{name: "zellij", env: map[string]string{"ZELLIJ": "0"}},
+			{name: "TERM=tmux-256color", env: map[string]string{"TERM": "tmux-256color"}},
+			{name: "TERM=screen-256color", env: map[string]string{"TERM": "screen-256color"}},
+			{name: "TERM=dumb", env: map[string]string{"TERM": "dumb"}},
+			{name: "TERM=dumb overrides WT_SESSION", env: map[string]string{"TERM": "dumb", "WT_SESSION": "guid"}},
+			{name: "Apple_Terminal", env: map[string]string{"TERM_PROGRAM": "Apple_Terminal"}},
+			{name: "JetBrains-JediTerm", env: map[string]string{"TERM_PROGRAM": "JetBrains-JediTerm"}},
+		}
+		for _, tc := range blocked {
+			t.Run(tc.name, func(t *testing.T) {
+				called := 0
+				got := ResolveModeWithProbe(ModeAuto, envMap(tc.env), func() bool {
+					called++
+					return true
+				})
+				if got != ModeHalfBlock {
+					t.Errorf("ResolveModeWithProbe(auto, %s) = %q, want halfblock", tc.name, got)
+				}
+				if called != 0 {
+					t.Errorf("probe called %d times for %s, want 0", called, tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("known env fast paths bypass probe", func(t *testing.T) {
+		fastPaths := []struct {
+			name string
+			env  map[string]string
+			want Mode
+		}{
+			{name: "kitty", env: map[string]string{"KITTY_WINDOW_ID": "1"}, want: ModeKitty},
+			{name: "wezterm", env: map[string]string{"TERM_PROGRAM": "WezTerm"}, want: ModeKitty},
+			{name: "ghostty", env: map[string]string{"TERM_PROGRAM": "ghostty"}, want: ModeKitty},
+			{name: "windows terminal", env: map[string]string{"WT_SESSION": "guid-123"}, want: ModeSixel},
+			{name: "foot", env: map[string]string{"TERM": "foot"}, want: ModeSixel},
+			{name: "mintty", env: map[string]string{"TERM_PROGRAM": "mintty"}, want: ModeSixel},
+		}
+		for _, tc := range fastPaths {
+			t.Run(tc.name, func(t *testing.T) {
+				called := 0
+				got := ResolveModeWithProbe(ModeAuto, envMap(tc.env), func() bool {
+					called++
+					return false
+				})
+				if got != tc.want {
+					t.Errorf("ResolveModeWithProbe(auto, %s) = %q, want %q", tc.name, got, tc.want)
+				}
+				if called != 0 {
+					t.Errorf("probe called %d times for env fast path %s, want 0", called, tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("IDE integrated terminals ignore inherited env hints and rely on DA1 probe", func(t *testing.T) {
+		ideEnvs := []struct {
+			name string
+			env  map[string]string
+		}{
+			{name: "vscode inheriting WT_SESSION", env: map[string]string{"TERM_PROGRAM": "vscode", "WT_SESSION": "guid"}},
+			{name: "vscode injection inheriting kitty", env: map[string]string{"VSCODE_INJECTION": "1", "KITTY_WINDOW_ID": "2"}},
+			{name: "cursor", env: map[string]string{"TERM_PROGRAM": "cursor", "TERM": "xterm-256color"}},
+			{name: "antigravity", env: map[string]string{"TERM_PROGRAM": "antigravity", "KITTY_WINDOW_ID": "1"}},
+			{name: "windsurf", env: map[string]string{"TERM_PROGRAM": "windsurf", "WT_SESSION": "guid"}},
+		}
+		for _, tc := range ideEnvs {
+			t.Run(tc.name, func(t *testing.T) {
+				called := 0
+				if got := ResolveModeWithProbe(ModeAuto, envMap(tc.env), func() bool {
+					called++
+					return true
+				}); got != ModeSixel || called != 1 {
+					t.Errorf("IDE probe=true: got (%q, called=%d), want (sixel, 1)", got, called)
+				}
+
+				called = 0
+				if got := ResolveModeWithProbe(ModeAuto, envMap(tc.env), func() bool {
+					called++
+					return false
+				}); got != ModeHalfBlock || called != 1 {
+					t.Errorf("IDE probe=false: got (%q, called=%d), want (halfblock, 1)", got, called)
+				}
+
+				if got := ResolveModeWithProbe(ModeAuto, envMap(tc.env), nil); got != ModeHalfBlock {
+					t.Errorf("IDE probe=nil: got %q, want halfblock", got)
+				}
+			})
+		}
+	})
+
+	t.Run("generic xterm-256color (WSL2/SSH without WT_SESSION) uses DA1 probe", func(t *testing.T) {
+		env := envMap(map[string]string{"TERM": "xterm-256color"})
+		if got := ResolveModeWithProbe(ModeAuto, env, func() bool { return true }); got != ModeSixel {
+			t.Errorf("xterm-256color probe=true = %q, want sixel", got)
+		}
+		if got := ResolveModeWithProbe(ModeAuto, env, func() bool { return false }); got != ModeHalfBlock {
+			t.Errorf("xterm-256color probe=false = %q, want halfblock", got)
+		}
+		if got := ResolveModeWithProbe(ModeAuto, env, nil); got != ModeHalfBlock {
+			t.Errorf("xterm-256color probe=nil = %q, want halfblock", got)
+		}
+	})
+}
+
 func TestPrebakeAndCompose_SixelExactQuantizedAndEdgeCases(t *testing.T) {
 	// 12x7 image (non-multiple of 6) with opaque pixels on left half only to verify
 	// RLE, trailing '?' trimming, and non-6-multiple height handling.

@@ -13,8 +13,8 @@ passthrough_commands = ["vim", "nvim", "less", "ssh"]
 # docker = ["--my-custom-flag"]
 
 [default]
-# 描画バックエンド: "auto"（自動判定） | "halfblock" | "sixel" | "kitty"
-# Windows Terminal (v1.22+) + WSL2 で高精細な Sixel 描画を使う場合は "sixel" を指定できます
+# 描画バックエンド: "auto"（環境変数＋DA1 端末問い合わせによる自動判定） | "halfblock" | "sixel" | "kitty"
+# IDE 統合端末（terminal.integrated.enableImages = true）や WSL2/SSH 経由の Windows Terminal でも "auto" で Sixel を自動検出します
 renderer = "auto"
 # アニメーションの表示高さ（ターミナル行数）
 height = 6

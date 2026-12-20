@@ -40,6 +40,7 @@ type Options struct {
 	UseCustomTiming    bool
 	IO                 PassthroughIO
 	LookupEnv          func(string) (string, bool)
+	ProbeSixel         func() bool
 }
 
 // Run selects Managed or Passthrough Mode and executes the target command,
@@ -69,10 +70,30 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 		return RunPassthroughResult(ctx, opts.Command, opts.Args, opts.IO)
 	}
 
+	inFile := os.Stdin
+	if opts.IO.Stdin != nil {
+		if f, ok := opts.IO.Stdin.(*os.File); ok {
+			inFile = f
+		} else {
+			inFile = nil
+		}
+	}
+	outFile := os.Stdout
+	if opts.IO.Stdout != nil {
+		if f, ok := opts.IO.Stdout.(*os.File); ok {
+			outFile = f
+		} else {
+			outFile = nil
+		}
+	}
+
+	ttyFD := stdoutFD
+	hasTTY := false
 	termW, termH := terminal.DefaultWidth, terminal.DefaultHeight
-	hasTTY := terminal.IsTerminal(stdoutFD)
-	if hasTTY {
-		termW, termH = terminal.Size(stdoutFD)
+	if outFile != nil && terminal.IsTerminal(outFile.Fd()) {
+		ttyFD = outFile.Fd()
+		hasTTY = true
+		termW, termH = terminal.Size(ttyFD)
 	}
 
 	warnOut := opts.IO.Stderr
@@ -93,12 +114,30 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 		}
 	}
 
-	concreteRenderer := renderer.ResolveMode(opts.RendererMode, opts.LookupEnv)
-	anims, err := loadAnimations(opts, concreteRenderer, stdoutFD, hasTTY, termH, warnOut)
+	var probeInterrupted os.Signal
+	probeSixel := opts.ProbeSixel
+	if probeSixel == nil && hasTTY && inFile != nil && terminal.IsTerminal(inFile.Fd()) {
+		inFD := inFile.Fd()
+		probeTimeout := terminal.DA1TimeoutForEnv(opts.LookupEnv)
+		probeSixel = func() bool {
+			ok, sig := terminal.ProbeSixel(inFD, ttyFD, probeTimeout)
+			if sig != nil {
+				probeInterrupted = sig
+				return false
+			}
+			return ok
+		}
+	}
+
+	concreteRenderer := renderer.ResolveModeWithProbe(opts.RendererMode, opts.LookupEnv, probeSixel)
+	if probeInterrupted != nil {
+		return ExitInfoFromSignal(probeInterrupted)
+	}
+	anims, err := loadAnimations(opts, concreteRenderer, ttyFD, hasTTY, termH, warnOut)
 	if err != nil && concreteRenderer != renderer.ModeHalfBlock {
 		// Fall back to halfblock before giving up to Passthrough Mode.
 		_, _ = fmt.Fprintf(warnOut, "anim-runner: warning: %s renderer failed: %v (falling back to halfblock)\n", concreteRenderer, err)
-		anims, err = loadAnimations(opts, renderer.ModeHalfBlock, stdoutFD, hasTTY, termH, warnOut)
+		anims, err = loadAnimations(opts, renderer.ModeHalfBlock, ttyFD, hasTTY, termH, warnOut)
 	}
 	if err != nil {
 		// Renderer/GIF failure must never block child execution.
@@ -138,7 +177,7 @@ func RunResult(ctx context.Context, opts Options) ExitInfo {
 		Stdin:      managedStdin,
 		Out:        out,
 		WarnOut:    warnOut,
-		TTYFD:      stdoutFD,
+		TTYFD:      ttyFD,
 		HasTTYFD:   hasTTY,
 		Width:      termW,
 		Height:     termH,

@@ -34,6 +34,10 @@ type previewItem struct {
 }
 
 func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitInfo {
+	return runPreviewSubcommandWithStdin(args, os.Stdin, stdout, stderr)
+}
+
+func runPreviewSubcommandWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) runner.ExitInfo {
 	var (
 		stateArg    string
 		rendererRaw string
@@ -143,7 +147,26 @@ func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitIn
 	if rendererSet {
 		reqRenderer = cliRenderer
 	}
-	concreteRenderer := renderer.ResolveMode(reqRenderer, os.LookupEnv)
+	var probeInterrupted os.Signal
+	var probeSixel func() bool
+	if hasTTY && !terminal.ShouldBypassEnv(os.LookupEnv) {
+		if inFile, ok := stdin.(*os.File); ok && inFile != nil && terminal.IsTerminal(inFile.Fd()) {
+			inFD := inFile.Fd()
+			probeTimeout := terminal.DA1TimeoutForEnv(os.LookupEnv)
+			probeSixel = func() bool {
+				ok, sig := terminal.ProbeSixel(inFD, ttyFD, probeTimeout)
+				if sig != nil {
+					probeInterrupted = sig
+					return false
+				}
+				return ok
+			}
+		}
+	}
+	concreteRenderer := renderer.ResolveModeWithProbe(reqRenderer, os.LookupEnv, probeSixel)
+	if probeInterrupted != nil {
+		return runner.ExitInfoFromSignal(probeInterrupted)
+	}
 
 	animOpts := runner.ConfigureAnimationOptions(targetRows, concreteRenderer, ttyFD, hasTTY, termH)
 	preOpts := renderer.PrebakeOptions{Mode: concreteRenderer}
@@ -220,7 +243,7 @@ func runPreviewSubcommand(args []string, stdout, stderr io.Writer) runner.ExitIn
 
 	if sig != nil {
 		footer.Restore()
-		return exitInfoFromSignal(sig)
+		return runner.ExitInfoFromSignal(sig)
 	}
 
 	if len(items) > 0 {
