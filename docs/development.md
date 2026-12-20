@@ -80,6 +80,8 @@ anim-runner/
 ├── docs/
 │   ├── architecture/
 │   │   └── specification.md        # 要件定義・設計仕様書（v2.2）
+│   ├── assets/
+│   │   └── demo.gif                # README 用動作デモ GIF（CC BY-NC-ND 4.0）
 │   ├── config.example.toml         # config.toml の設定テンプレート
 │   └── development.md              # 開発ガイド（本ファイル）
 ├── .gitattributes                  # 改行コード（LF）統一設定
@@ -90,6 +92,7 @@ anim-runner/
 ├── LICENSE                         # MIT License（ソースコード）
 ├── Makefile                        # 開発用タスク定義
 ├── README.md
+├── README.en.md                    # 英語版 README
 ├── THIRD_PARTY_NOTICES             # 依存ライブラリのライセンス一覧
 ├── go.mod
 └── go.sum
@@ -132,7 +135,7 @@ anim-runner/
    git tag -a vX.Y.Z -m "Release vX.Y.Z"
    git push origin vX.Y.Z
    ```
-4. GitHub Actions の `Release` ワークフローが `go test -race ./...` を通過したあと、6 ターゲットのアーカイブ（`LICENSE` / `assets/LICENSE` / `README.md` / `THIRD_PARTY_NOTICES` / `docs/config.example.toml` 同梱）と `checksums.txt` を公開します。
+4. GitHub Actions の `Release` ワークフローが `go test -race ./...` を通過したあと、6 ターゲットのアーカイブ（`LICENSE` / `assets/LICENSE` / `README.md` / `README.en.md` / `THIRD_PARTY_NOTICES` / `docs/config.example.toml` 同梱）と `checksums.txt` を公開します。
 
 ---
 

@@ -1,11 +1,15 @@
 # anim-runner
 
+日本語 | [English](README.en.md)
+
 `anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI ツールです。  
 子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化します。
 
+![anim-runner demo in Windows Terminal (Sixel)](docs/assets/demo.gif)
+
 ## 主な特徴
 
-- **透過的な実行**: PTY 経由で出力と終了コードをそのまま維持。非 TTY・パイプ・リダイレクト・CI 環境や代表的な対話型コマンド（`vim` / `ssh` / `less` 等）では自動的に素通し（Passthrough Mode）へフォールバックします。
+- **透過的な実行**: PTY（Unix）/ ConPTY（Windows）経由で出力と終了コードをそのまま維持。非 TTY・パイプ・リダイレクト・CI 環境や代表的な対話型コマンド（`vim` / `ssh` / `less` 等）では自動的に素通し（Passthrough Mode）へフォールバックします。
 - **同梱 GIF & カスタム GIF 対応**: デフォルトのオリジナル GIF（`running` / `long_running` / `success` / `failure` の 4 ステート）をバイナリに同梱。設定ファイルやフラグで手元の GIF へ差し替え可能です。
 - **マルチレンダラー**: TrueColor ハーフブロック（`halfblock`）、Sixel（`sixel`）、Kitty グラフィックスプロトコル（`kitty`）に対応し、デフォルトの `auto` で環境変数と DA1 端末問い合わせにより自動判定します（画像表示有効な IDE 統合端末や WSL2/SSH 経由の Windows Terminal でも Sixel を自動検出。高レイテンシな SSH 環境やシェルフック経由で起動時の問い合わせ往復を完全に省きたい場合は `config.toml` で `renderer` を明示指定できます）。
 - **透過シェルフック**: `bash` / `zsh` / `PowerShell` 向けのフックを生成し、普段どおり `go test` や `docker build` を叩くだけで自動適用できます。
@@ -19,6 +23,27 @@
 | Linux / WSL2 (Ubuntu 等) | Managed Mode（フル機能） | TrueColor 対応ターミナル推奨（Sixel は Windows Terminal v1.22+ 等で動作） |
 | macOS | Managed Mode（フル機能） | Kitty / WezTerm / iTerm2 / Ghostty 等 |
 | Windows（ネイティブ） | Managed Mode（ConPTY） | Windows 10 1809+ / Windows Terminal 推奨（ConPTY・VT 非対応環境では安全に Passthrough へフォールバック） |
+
+### IDE 統合端末で高精細表示（Sixel）を使う
+
+VS Code・Cursor・Antigravity・Windsurf などの統合端末（xterm.js ベース）は、デフォルトでは画像表示が無効のため TrueColor ハーフブロック（`halfblock`）へフォールバックします。高精細な Sixel 表示を有効にするには、IDE の `settings.json` に以下を追加してください。
+
+```json
+{
+  "terminal.integrated.enableImages": true
+}
+```
+
+設定を有効化して統合端末を再起動すると、`anim-runner` のデフォルト設定（`renderer = "auto"`）は DA1 端末問い合わせにより Sixel 対応を自動検出し、`sixel` 描画へ切り替わります。
+
+高レイテンシな Remote SSH 環境やシェルフック経由で起動時の DA1 問い合わせ往復を省きたい場合は、`~/.config/anim-runner/config.toml` で明示指定できます（実行時フラグ `--renderer sixel` でも上書き可能です）。
+
+```toml
+[default]
+renderer = "sixel"
+```
+
+※ `"terminal.integrated.enableImages": true` が無効なまま `renderer = "sixel"` を強制指定すると正しく描画されないため、必ず IDE 側の設定を有効にしたうえで利用してください（`[default]` で `sixel` を固定した場合は非対応端末や `tmux` 等でも自動フォールバックしません）。なお、`renderer = "auto"` のまま利用すれば、`tmux` / `screen` / `zellij` 配下や非対応端末等では端末の崩れを防ぐため安全に `halfblock` へフォールバックします。
 
 ## インストール
 
@@ -137,9 +162,9 @@ make check      # gofmt / go vet / test / golangci-lint を一括実行
 本リポジトリは、ソースコードとバイナリ同梱のデフォルト GIF アセットでライセンスを分離して管理しています。
 
 - **ソースコード**: [MIT License](LICENSE)
-- **同梱 GIF アセット（`assets/*.gif`）**: [CC BY-NC-ND 4.0](assets/LICENSE)（非営利・改変禁止）
-  - デフォルト GIF は作者のペットをモチーフに AI 生成ツールを用いて作成したオリジナルアセットであり、ルートの MIT License は適用されません。
+- **同梱 GIF アセットおよびデモ GIF（`assets/*.gif`, `docs/assets/demo.gif`）**: [CC BY-NC-ND 4.0](assets/LICENSE)（非営利・改変禁止）
+  - デフォルト GIF（およびそれを収録した `docs/assets/demo.gif`）は作者のペットをモチーフに AI 生成ツールを用いて作成したオリジナルアセットであり、ルートの MIT License は適用されません。
   - `anim-runner` のビルド・実行での表示や、CC BY-NC-ND 4.0 に従った非営利・無改変・クレジット表記ありの共有は許可されていますが、**商用利用（NC）・改変物の配布（ND）・クレジットなし再配布（BY）は禁止**です（なお作者のペットをモチーフにしているため、GIF 単体での抜き出し・再配布は任意のお願いとしてお控えください）。
-  - 純粋な MIT License としてフォークや商用再配布を行いたい場合は、ビルド前に `assets/` 配下の 4 つの GIF ファイルを同名のご自身の GIF ファイルへ差し替える（または削除のうえ `assets/embed.go` を修正する）とともに、`assets/LICENSE` を削除してビルドしてください。
+  - 純粋な MIT License としてフォークや商用再配布を行いたい場合は、ビルド前に `assets/` 配下の 4 つの GIF ファイルを同名のご自身の GIF ファイルへ差し替える（または削除のうえ `assets/embed.go` を修正する）とともに、`docs/assets/demo.gif` と `assets/LICENSE` を削除してビルドしてください。
 
 依存するサードパーティライブラリのライセンス一覧は [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES) に記載しています。
