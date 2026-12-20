@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,17 +59,17 @@ var doctorEnvVars = []doctorEnvVar{
 	{name: "COLORTERM"},
 	{name: "WT_SESSION"},
 	{name: "KITTY_WINDOW_ID"},
-	{name: "GHOSTTY_RESOURCES_DIR"},
+	{name: "GHOSTTY_RESOURCES_DIR", redact: true},
 	{name: "VSCODE_INJECTION"},
-	{name: "TMUX"},
+	{name: "TMUX", redact: true},
 	{name: "STY"},
 	{name: "ZELLIJ"},
 	{name: "SSH_CONNECTION", redact: true},
 	{name: "SSH_CLIENT", redact: true},
-	{name: "SSH_TTY"},
+	{name: "SSH_TTY", redact: true},
 	{name: "CI"},
 	{name: "ANIM_RUNNER_DISABLE"},
-	{name: "XDG_CONFIG_HOME"},
+	{name: "XDG_CONFIG_HOME", redact: true},
 }
 
 func runDoctorWithDeps(args []string, deps doctorDeps) runner.ExitInfo {
@@ -216,10 +217,12 @@ func runDoctorWithDeps(args []string, deps doctorDeps) runner.ExitInfo {
 	switch {
 	case noProbe:
 		probeSkipReason = "--no-probe specified"
-	case terminal.ShouldBypassEnv(lookupEnv):
-		probeSkipReason = "bypass environment variable is set"
-	case !stdinTTY || !stdoutTTY:
-		probeSkipReason = "stdin/stdout is not a TTY"
+	case execMode == runner.ModePassthrough:
+		if bypassReason != "" {
+			probeSkipReason = fmt.Sprintf("execution mode is passthrough (%s)", bypassReason)
+		} else {
+			probeSkipReason = "execution mode is passthrough"
+		}
 	default:
 		probeFn = func() bool {
 			ok, sig := probeSixelFn(stdinFD, stdoutFD, probeTimeout)
@@ -292,7 +295,7 @@ func runDoctorWithDeps(args []string, deps doctorDeps) runner.ExitInfo {
 			if ev.redact {
 				display = "(set; redacted)"
 			} else {
-				display = val
+				display = sanitizeDoctorEnvValue(val)
 			}
 		}
 		_, _ = fmt.Fprintf(w, "  %-22s %s\n", ev.name+":", display)
@@ -334,7 +337,11 @@ func runDoctorWithDeps(args []string, deps doctorDeps) runner.ExitInfo {
 			notifyState = "enabled"
 		}
 		_, _ = fmt.Fprintf(w, "  Configured:      %s (notify=%t, protocol=%s)\n", notifyState, resolvedDefault.Notify.Enabled, configuredNotifyProto)
-		_, _ = fmt.Fprintf(w, "  Effective:       %s\n", effectiveNotifyDiag.Resolved)
+		if !resolvedDefault.Notify.Enabled && effectiveNotifyDiag.Resolved != terminal.NotifyOff {
+			_, _ = fmt.Fprintf(w, "  Effective:       %s (when enabled)\n", effectiveNotifyDiag.Resolved)
+		} else {
+			_, _ = fmt.Fprintf(w, "  Effective:       %s\n", effectiveNotifyDiag.Resolved)
+		}
 	} else {
 		_, _ = fmt.Fprintln(w, "  Configured:      unavailable (config invalid)")
 		_, _ = fmt.Fprintf(w, "  Effective:       %s (when enabled)\n", autoNotifyDiag.Resolved)
@@ -353,7 +360,15 @@ func runDoctorWithDeps(args []string, deps doctorDeps) runner.ExitInfo {
 		} else {
 			_, _ = fmt.Fprintf(w, "  Hook commands:   %s\n", strings.Join(hooks, ", "))
 		}
-		_, _ = fmt.Fprintf(w, "  Log rules:       %d\n", len(cfg.LogRules))
+		cmdLogRules := 0
+		for _, c := range cfg.Commands {
+			cmdLogRules += len(c.LogRules)
+		}
+		if cmdLogRules > 0 {
+			_, _ = fmt.Fprintf(w, "  Log rules:       %d global, %d command-scoped\n", len(cfg.LogRules), cmdLogRules)
+		} else {
+			_, _ = fmt.Fprintf(w, "  Log rules:       %d\n", len(cfg.LogRules))
+		}
 		if len(configNotes) > 0 {
 			_, _ = fmt.Fprintln(w, "  Warnings:")
 			for _, note := range configNotes {
@@ -377,17 +392,17 @@ func fileDescriptor(v any) (uintptr, bool) {
 	return 0, false
 }
 
+func sanitizeDoctorEnvValue(s string) string {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return strconv.Quote(s)
+		}
+	}
+	return s
+}
+
 func describePassthroughReason(stdinTTY, stdoutTTY, stderrTTY bool, lookupEnv func(string) (string, bool)) string {
-	var reasons []string
-	if v, ok := lookupEnv("ANIM_RUNNER_DISABLE"); ok && strings.TrimSpace(v) != "" && strings.TrimSpace(v) != "0" {
-		reasons = append(reasons, "ANIM_RUNNER_DISABLE is set")
-	}
-	if v, ok := lookupEnv("CI"); ok && strings.TrimSpace(v) != "" && strings.ToLower(strings.TrimSpace(v)) != "false" && strings.TrimSpace(v) != "0" {
-		reasons = append(reasons, "CI is set")
-	}
-	if v, ok := lookupEnv("TERM"); ok && strings.EqualFold(strings.TrimSpace(v), "dumb") {
-		reasons = append(reasons, `TERM="dumb"`)
-	}
+	reasons := terminal.BypassEnvReasons(lookupEnv)
 	var nonTTY []string
 	if !stdinTTY {
 		nonTTY = append(nonTTY, "stdin")
@@ -405,7 +420,7 @@ func describePassthroughReason(stdinTTY, stdoutTTY, stderrTTY bool, lookupEnv fu
 }
 
 func highResRendererHints(autoDiag, effectiveDiag renderer.Diagnosis, probeSkipReason string) []string {
-	if autoDiag.Resolved != renderer.ModeHalfBlock && effectiveDiag.Resolved != renderer.ModeHalfBlock {
+	if effectiveDiag.Resolved != renderer.ModeHalfBlock {
 		return nil
 	}
 

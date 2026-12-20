@@ -27,20 +27,24 @@ func TestDoctor_IDEFallbackShowsEnableImagesHint(t *testing.T) {
 		_ = inW.Close()
 	}()
 
-	// Use a temporary *os.File for stdout so fileDescriptor returns a valid FD
-	// while still capturing full output.
+	// Use temporary *os.File handles for stdout and stderr so fileDescriptor
+	// returns valid FDs matching a full interactive TTY session.
 	outFile, err := os.CreateTemp(t.TempDir(), "doctor-out-*")
 	if err != nil {
 		t.Fatalf("CreateTemp stdout: %v", err)
 	}
 	defer func() { _ = outFile.Close() }()
+	errFile, err := os.CreateTemp(t.TempDir(), "doctor-err-*")
+	if err != nil {
+		t.Fatalf("CreateTemp stderr: %v", err)
+	}
+	defer func() { _ = errFile.Close() }()
 
-	var stderr bytes.Buffer
 	probed := false
 	res := runDoctorWithDeps(nil, doctorDeps{
 		stdin:  inR,
 		stdout: outFile,
-		stderr: &stderr,
+		stderr: errFile,
 		lookupEnv: testEnvLookup(map[string]string{
 			"TERM":                  "xterm-256color",
 			"TERM_PROGRAM":          "vscode",
@@ -55,7 +59,7 @@ func TestDoctor_IDEFallbackShowsEnableImagesHint(t *testing.T) {
 		}),
 		homeDir: func() (string, error) { return t.TempDir(), nil },
 		isTerminal: func(fd uintptr) bool {
-			return fd == inR.Fd() || fd == outFile.Fd()
+			return fd == inR.Fd() || fd == outFile.Fd() || fd == errFile.Fd()
 		},
 		termSize: func(uintptr) (int, int) { return 120, 36 },
 		cellPixelSize: func(uintptr) (int, int, bool) {
@@ -71,7 +75,8 @@ func TestDoctor_IDEFallbackShowsEnableImagesHint(t *testing.T) {
 	})
 
 	if res.Code != 0 {
-		t.Fatalf("exit code = %d, want 0 (stderr: %s)", res.Code, stderr.String())
+		errBytes, _ := os.ReadFile(errFile.Name())
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", res.Code, string(errBytes))
 	}
 	if !probed {
 		t.Fatalf("expected DA1 probe to run")
@@ -85,12 +90,15 @@ func TestDoctor_IDEFallbackShowsEnableImagesHint(t *testing.T) {
 
 	wantSubstrings := []string{
 		"anim-runner doctor",
+		"Execution mode:  managed",
 		"Size:            120x36 (cols x rows)",
 		"Cell pixels:     10x20 px (exact)",
 		"SSH_CONNECTION:        (set; redacted)",
+		"XDG_CONFIG_HOME:       (set; redacted)",
 		"Auto-detected:   halfblock",
 		"DA1 probe:       ran (timeout=200ms, sixel=false)",
 		"terminal.integrated.enableImages",
+		"Effective:       bell (when enabled)",
 		"Status:          not found (using built-in defaults)",
 	}
 	for _, want := range wantSubstrings {
@@ -261,16 +269,20 @@ func TestDoctor_ProbeInterruptedPropagatesSignal(t *testing.T) {
 		t.Fatalf("CreateTemp: %v", err)
 	}
 	defer func() { _ = outFile.Close() }()
+	errFile, err := os.CreateTemp(t.TempDir(), "doctor-sig-err-*")
+	if err != nil {
+		t.Fatalf("CreateTemp stderr: %v", err)
+	}
+	defer func() { _ = errFile.Close() }()
 
-	var stderr bytes.Buffer
 	res := runDoctorWithDeps(nil, doctorDeps{
 		stdin:     inR,
 		stdout:    outFile,
-		stderr:    &stderr,
+		stderr:    errFile,
 		lookupEnv: testEnvLookup(map[string]string{"TERM": "xterm-256color", "XDG_CONFIG_HOME": t.TempDir()}),
 		homeDir:   func() (string, error) { return t.TempDir(), nil },
 		isTerminal: func(fd uintptr) bool {
-			return fd == inR.Fd() || fd == outFile.Fd()
+			return fd == inR.Fd() || fd == outFile.Fd() || fd == errFile.Fd()
 		},
 		termSize:      func(uintptr) (int, int) { return 80, 24 },
 		cellPixelSize: func(uintptr) (int, int, bool) { return 9, 18, false },
@@ -310,5 +322,183 @@ func TestDoctor_CLIArgumentValidationAndRouting(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "anim-runner doctor") {
 		t.Errorf("runMain(doctor --no-probe) missing header:\n%s", stdout.String())
+	}
+}
+
+func TestDoctor_StderrNonTTYSkipsProbe(t *testing.T) {
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	defer func() {
+		_ = inR.Close()
+		_ = inW.Close()
+	}()
+	outFile, err := os.CreateTemp(t.TempDir(), "doctor-stderr-nontty-*")
+	if err != nil {
+		t.Fatalf("CreateTemp: %v", err)
+	}
+	defer func() { _ = outFile.Close() }()
+
+	var stderr bytes.Buffer
+	res := runDoctorWithDeps(nil, doctorDeps{
+		stdin:     inR,
+		stdout:    outFile,
+		stderr:    &stderr,
+		lookupEnv: testEnvLookup(map[string]string{"TERM": "xterm-256color", "XDG_CONFIG_HOME": t.TempDir()}),
+		homeDir:   func() (string, error) { return t.TempDir(), nil },
+		isTerminal: func(fd uintptr) bool {
+			return fd == inR.Fd() || fd == outFile.Fd()
+		},
+		termSize:      func(uintptr) (int, int) { return 100, 30 },
+		cellPixelSize: func(uintptr) (int, int, bool) { return 9, 18, false },
+		probeSixel: func(_, _ uintptr, _ time.Duration) (bool, os.Signal) {
+			t.Error("probeSixel must be skipped when stderr is not a TTY (passthrough mode)")
+			return true, nil
+		},
+	})
+
+	if res.Code != 0 {
+		t.Fatalf("exit code = %d, want 0", res.Code)
+	}
+	outBytes, err := os.ReadFile(outFile.Name())
+	if err != nil {
+		t.Fatalf("read stdout: %v", err)
+	}
+	out := string(outBytes)
+	want := []string{
+		"Execution mode:  passthrough (stderr is not a TTY)",
+		"Size:            100x30 (cols x rows)",
+		"DA1 probe:       skipped (execution mode is passthrough (stderr is not a TTY))",
+	}
+	for _, s := range want {
+		if !strings.Contains(out, s) {
+			t.Errorf("missing %q in output:\n%s", s, out)
+		}
+	}
+}
+
+func TestDoctor_StdoutPipedFallsBackToStderrSize(t *testing.T) {
+	errFile, err := os.CreateTemp(t.TempDir(), "doctor-pipe-err-*")
+	if err != nil {
+		t.Fatalf("CreateTemp stderr: %v", err)
+	}
+	defer func() { _ = errFile.Close() }()
+
+	var stdout bytes.Buffer
+	res := runDoctorWithDeps([]string{"--no-probe"}, doctorDeps{
+		stdin:      strings.NewReader(""),
+		stdout:     &stdout,
+		stderr:     errFile,
+		lookupEnv:  testEnvLookup(map[string]string{"TERM": "xterm-256color", "XDG_CONFIG_HOME": t.TempDir()}),
+		homeDir:    func() (string, error) { return t.TempDir(), nil },
+		isTerminal: func(fd uintptr) bool { return fd == errFile.Fd() },
+		termSize:   func(uintptr) (int, int) { return 132, 43 },
+		cellPixelSize: func(uintptr) (int, int, bool) {
+			return 11, 22, true
+		},
+	})
+	if res.Code != 0 {
+		t.Fatalf("exit code = %d, want 0", res.Code)
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "Size:            132x43 (cols x rows)") {
+		t.Errorf("expected fallback to stderr TTY size:\n%s", out)
+	}
+	if !strings.Contains(out, "Cell pixels:     11x22 px (exact)") {
+		t.Errorf("expected fallback to stderr TTY cell pixels:\n%s", out)
+	}
+}
+
+func TestDoctor_RedactsSensitiveEnvAndEscapesControlChars(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	res := runDoctorWithDeps([]string{"--no-probe"}, doctorDeps{
+		stdin:  strings.NewReader(""),
+		stdout: &stdout,
+		stderr: &stderr,
+		lookupEnv: testEnvLookup(map[string]string{
+			"TERM":                  "xterm\x1b[31m-256color",
+			"TMUX":                  "/tmp/tmux-1000/default,9999,0",
+			"GHOSTTY_RESOURCES_DIR": "/home/secretuser/ghostty",
+			"SSH_TTY":               "/dev/pts/42",
+			"XDG_CONFIG_HOME":       "/home/secretuser/xdg",
+			"ANIM_RUNNER_DISABLE":   "1",
+			"CI":                    "true",
+		}),
+		homeDir:    func() (string, error) { return t.TempDir(), nil },
+		isTerminal: func(uintptr) bool { return false },
+	})
+	if res.Code != 0 {
+		t.Fatalf("exit code = %d, want 0", res.Code)
+	}
+	out := stdout.String()
+
+	for _, leaked := range []string{"/tmp/tmux-1000/default", "/home/secretuser/ghostty", "/dev/pts/42", "\x1b[31m"} {
+		if strings.Contains(out, leaked) {
+			t.Errorf("doctor output leaked sensitive or raw-control string %q:\n%s", leaked, out)
+		}
+	}
+	want := []string{
+		`TERM:                  "xterm\x1b[31m-256color"`,
+		"TMUX:                  (set; redacted)",
+		"GHOSTTY_RESOURCES_DIR: (set; redacted)",
+		"SSH_TTY:               (set; redacted)",
+		"XDG_CONFIG_HOME:       (set; redacted)",
+		"ANIM_RUNNER_DISABLE is set; CI is set",
+	}
+	for _, s := range want {
+		if !strings.Contains(out, s) {
+			t.Errorf("missing %q in output:\n%s", s, out)
+		}
+	}
+}
+
+func TestDoctor_PinnedSixelSuppressesHintsAndCountsCommandLogRules(t *testing.T) {
+	cfgDir := t.TempDir()
+	cfgPath := filepath.Join(cfgDir, "config.toml")
+	raw := `
+[default]
+renderer = "sixel"
+
+[[log_rules]]
+name = "global-err"
+pattern = "ERROR"
+
+[[commands]]
+name = "go"
+subcommands = ["test"]
+
+[[commands.log_rules]]
+name = "go-fail"
+pattern = "FAIL"
+`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	res := runDoctorWithDeps([]string{"--config", cfgPath, "--no-probe"}, doctorDeps{
+		stdin:  strings.NewReader(""),
+		stdout: &stdout,
+		stderr: &stderr,
+		lookupEnv: testEnvLookup(map[string]string{
+			"TERM": "tmux-256color",
+			"TMUX": "/tmp/tmux-1000/default,1,0",
+		}),
+		homeDir:    func() (string, error) { return cfgDir, nil },
+		isTerminal: func(uintptr) bool { return false },
+	})
+	if res.Code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", res.Code, stderr.String())
+	}
+	out := stdout.String()
+	if strings.Contains(out, "Hints (Sixel/Kitty):") {
+		t.Errorf("unexpected halfblock hints when effective renderer is pinned to sixel:\n%s", out)
+	}
+	if !strings.Contains(out, "Log rules:       1 global, 1 command-scoped") {
+		t.Errorf("expected global and command-scoped log rule counts:\n%s", out)
+	}
+	if !strings.Contains(out, "Effective:       bell (when enabled)") {
+		t.Errorf("expected '(when enabled)' on disabled notification:\n%s", out)
 	}
 }

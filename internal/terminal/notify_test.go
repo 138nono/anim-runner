@@ -255,6 +255,20 @@ func TestDiagnoseNotifyMode(t *testing.T) {
 			wantMode:   NotifyOff,
 			wantSubstr: "dumb",
 		},
+		{
+			name:       "antigravity IDE overrides inherited kitty",
+			mode:       NotifyAuto,
+			vars:       map[string]string{"TERM_PROGRAM": "antigravity", "KITTY_WINDOW_ID": "1"},
+			wantMode:   NotifyBell,
+			wantSubstr: "antigravity",
+		},
+		{
+			name:       "windsurf IDE overrides inherited kitty",
+			mode:       NotifyAuto,
+			vars:       map[string]string{"TERM_PROGRAM": "Windsurf", "KITTY_WINDOW_ID": "1"},
+			wantMode:   NotifyBell,
+			wantSubstr: "Windsurf",
+		},
 	}
 
 	for _, tc := range tests {

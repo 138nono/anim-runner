@@ -53,7 +53,7 @@ renderer = "sixel"
 brew install --cask 138nono/tap/anim-runner
 ```
 
-※ Homebrew Tap リポジトリ（`138nono/homebrew-tap`）公開後に利用できます。macOS で未署名バイナリに対する Gatekeeper 警告が表示される場合は、`brew install --cask --no-quarantine 138nono/tap/anim-runner` を使用するか、システム設定から許可してください。
+※ Homebrew Tap リポジトリ（`138nono/homebrew-tap`）公開後に利用できます。macOS で未署名バイナリに対する Gatekeeper 警告が表示される場合は、システム設定（プライバシーとセキュリティ）から許可するか、`xattr -dr com.apple.quarantine "$(brew --prefix)/Caskroom/anim-runner"` を実行してください。
 
 ### Scoop（Windows）
 

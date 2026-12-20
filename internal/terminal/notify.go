@@ -107,7 +107,7 @@ func DiagnoseNotifyMode(mode NotifyMode, lookupEnv func(string) (string, bool)) 
 		return NotifyDiagnosis{Requested: requested, Resolved: NotifyBell, Detail: fmt.Sprintf("TERM=%q indicates screen; falling back safely to bell", termRaw)}
 	case get("VSCODE_INJECTION") != "":
 		return NotifyDiagnosis{Requested: requested, Resolved: NotifyBell, Detail: "VSCODE_INJECTION is set; falling back safely to bell"}
-	case termProg == "vscode" || termProg == "cursor" || termProg == "apple_terminal" || termProg == "jetbrains-jediterm":
+	case termProg == "vscode" || termProg == "cursor" || termProg == "antigravity" || termProg == "windsurf" || termProg == "apple_terminal" || termProg == "jetbrains-jediterm":
 		return NotifyDiagnosis{Requested: requested, Resolved: NotifyBell, Detail: fmt.Sprintf("TERM_PROGRAM=%q; falling back safely to bell", termProgRaw)}
 	}
 

@@ -296,6 +296,10 @@ func (c *Config) CheckGIFPaths() []string {
 			issues = append(issues, fmt.Sprintf("%s (%q): path is a directory, expected a GIF file", field, resolved))
 			return
 		}
+		if !info.Mode().IsRegular() {
+			issues = append(issues, fmt.Sprintf("%s (%q): path is not a regular file, expected a GIF file", field, resolved))
+			return
+		}
 		f, err := os.Open(resolved)
 		if err != nil {
 			issues = append(issues, fmt.Sprintf("%s (%q): %v", field, resolved, err))

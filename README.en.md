@@ -53,7 +53,7 @@ Note: Do not force `renderer = "sixel"` unless `"terminal.integrated.enableImage
 brew install --cask 138nono/tap/anim-runner
 ```
 
-Note: Available once the Homebrew Tap repository (`138nono/homebrew-tap`) is published. On macOS, if Gatekeeper warns about an unsigned binary, install with `brew install --cask --no-quarantine 138nono/tap/anim-runner` or allow it in System Settings.
+Note: Available once the Homebrew Tap repository (`138nono/homebrew-tap`) is published. On macOS, if Gatekeeper warns about an unsigned binary, allow it in System Settings (Privacy & Security) or run `xattr -dr com.apple.quarantine "$(brew --prefix)/Caskroom/anim-runner"`.
 
 ### Scoop (Windows)
 
