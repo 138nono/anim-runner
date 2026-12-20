@@ -5,6 +5,8 @@
 `anim-runner` は、開発コマンドの実行中・完了時にターミナル下部へ GIF アニメーションとステータスを描画する Go 製 CLI ツールです。  
 子プロセスの標準出力・標準エラー出力および終了コードの透過性を維持しながら、日常のコマンド実行を楽しく可視化します。
 
+![anim-runner demo in Windows Terminal (Sixel)](docs/assets/demo.gif)
+
 ## 主な特徴
 
 - **透過的な実行**: PTY（Unix）/ ConPTY（Windows）経由で出力と終了コードをそのまま維持。非 TTY・パイプ・リダイレクト・CI 環境や代表的な対話型コマンド（`vim` / `ssh` / `less` 等）では自動的に素通し（Passthrough Mode）へフォールバックします。
@@ -160,9 +162,9 @@ make check      # gofmt / go vet / test / golangci-lint を一括実行
 本リポジトリは、ソースコードとバイナリ同梱のデフォルト GIF アセットでライセンスを分離して管理しています。
 
 - **ソースコード**: [MIT License](LICENSE)
-- **同梱 GIF アセット（`assets/*.gif`）**: [CC BY-NC-ND 4.0](assets/LICENSE)（非営利・改変禁止）
-  - デフォルト GIF は作者のペットをモチーフに AI 生成ツールを用いて作成したオリジナルアセットであり、ルートの MIT License は適用されません。
+- **同梱 GIF アセットおよびデモ GIF（`assets/*.gif`, `docs/assets/demo.gif`）**: [CC BY-NC-ND 4.0](assets/LICENSE)（非営利・改変禁止）
+  - デフォルト GIF（およびそれを収録した `docs/assets/demo.gif`）は作者のペットをモチーフに AI 生成ツールを用いて作成したオリジナルアセットであり、ルートの MIT License は適用されません。
   - `anim-runner` のビルド・実行での表示や、CC BY-NC-ND 4.0 に従った非営利・無改変・クレジット表記ありの共有は許可されていますが、**商用利用（NC）・改変物の配布（ND）・クレジットなし再配布（BY）は禁止**です（なお作者のペットをモチーフにしているため、GIF 単体での抜き出し・再配布は任意のお願いとしてお控えください）。
-  - 純粋な MIT License としてフォークや商用再配布を行いたい場合は、ビルド前に `assets/` 配下の 4 つの GIF ファイルを同名のご自身の GIF ファイルへ差し替える（または削除のうえ `assets/embed.go` を修正する）とともに、`assets/LICENSE` を削除してビルドしてください。
+  - 純粋な MIT License としてフォークや商用再配布を行いたい場合は、ビルド前に `assets/` 配下の 4 つの GIF ファイルを同名のご自身の GIF ファイルへ差し替える（または削除のうえ `assets/embed.go` を修正する）とともに、`docs/assets/demo.gif` と `assets/LICENSE` を削除してビルドしてください。
 
 依存するサードパーティライブラリのライセンス一覧は [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES) に記載しています。

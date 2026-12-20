@@ -5,6 +5,8 @@
 `anim-runner` is a lightweight Go CLI wrapper that renders GIF animations and status bars in the footer of your terminal while development commands run and complete.  
 It preserves stdout/stderr streaming and child exit codes transparently, making everyday command execution more visual and enjoyable.
 
+![anim-runner demo in Windows Terminal (Sixel)](docs/assets/demo.gif)
+
 ## Key Features
 
 - **Transparent Execution**: Uses PTY (Unix) / ConPTY (Windows) to preserve live output and exit codes. Automatically falls back to Passthrough Mode for non-TTY pipes, redirects, CI environments, and common interactive tools (`vim`, `ssh`, `less`, etc.).
@@ -160,9 +162,9 @@ For tooling requirements, repository layout, CI, and release steps (currently wr
 This repository separates the license of the source code from the bundled default GIF assets:
 
 - **Source code**: [MIT License](LICENSE)
-- **Bundled GIF assets (`assets/*.gif`)**: [CC BY-NC-ND 4.0](assets/LICENSE) (Attribution-NonCommercial-NoDerivatives)
-  - The default GIFs are original assets created with AI generation tools based on the author's own pet, and are **not** covered by the root MIT License.
+- **Bundled GIF assets & demo GIF (`assets/*.gif`, `docs/assets/demo.gif`)**: [CC BY-NC-ND 4.0](assets/LICENSE) (Attribution-NonCommercial-NoDerivatives)
+  - The default GIFs (and `docs/assets/demo.gif`, which showcases them) are original assets created with AI generation tools based on the author's own pet, and are **not** covered by the root MIT License.
   - Building and running `anim-runner` to display them, as well as non-commercial, unmodified redistribution with attribution under CC BY-NC-ND 4.0, is permitted. **Commercial use (NC), distribution of derivative works (ND), and redistribution without attribution (BY) are prohibited**. Separately, because the GIFs are modeled after the author's pet, we kindly ask (as a non-binding courtesy, imposing no legal restriction beyond CC BY-NC-ND 4.0) that you refrain from extracting and redistributing them as standalone files.
-  - If you wish to fork or redistribute commercially under a pure MIT License, replace the four GIF files under `assets/` with your own identically named GIFs (or remove them and update `assets/embed.go`) and delete `assets/LICENSE` before building.
+  - If you wish to fork or redistribute commercially under a pure MIT License, replace the four GIF files under `assets/` with your own identically named GIFs (or remove them and update `assets/embed.go`) and delete `docs/assets/demo.gif` and `assets/LICENSE` before building.
 
 Third-party Go module licenses are listed in [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES).

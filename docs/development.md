@@ -80,6 +80,8 @@ anim-runner/
 ├── docs/
 │   ├── architecture/
 │   │   └── specification.md        # 要件定義・設計仕様書（v2.2）
+│   ├── assets/
+│   │   └── demo.gif                # README 用動作デモ GIF（CC BY-NC-ND 4.0）
 │   ├── config.example.toml         # config.toml の設定テンプレート
 │   └── development.md              # 開発ガイド（本ファイル）
 ├── .gitattributes                  # 改行コード（LF）統一設定

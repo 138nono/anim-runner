@@ -6,8 +6,10 @@ License
 -------
 The bundled GIF assets in this directory (`default_running.gif`,
 `default_long_running.gif`, `default_success.gif`, and `default_failure.gif`)
-are licensed under the Creative Commons Attribution-NonCommercial-NoDerivatives
-4.0 International License (CC BY-NC-ND 4.0).
+as well as the README demonstration recording depicting them
+(`docs/assets/demo.gif`) are licensed under the Creative Commons
+Attribution-NonCommercial-NoDerivatives 4.0 International License
+(CC BY-NC-ND 4.0).
 
 Full legal code:
 https://creativecommons.org/licenses/by-nc-nd/4.0/legalcode
@@ -49,7 +51,8 @@ The source code of `anim-runner` is licensed under the MIT License. If you wish
 to fork, modify, or commercially redistribute `anim-runner` strictly under the
 MIT License, replace all four GIF files in this directory (keeping the same
 filenames) with your own GIF assets—or remove them and update `assets/embed.go`
-accordingly—and remove `assets/LICENSE` before building.
+accordingly—and remove `docs/assets/demo.gif` and `assets/LICENSE` before
+building.
 
 ================================================================================
 日本語要約 (Japanese Summary — 参考訳・法的効力は英語原文および CC 公式規約に準拠)
@@ -63,7 +66,8 @@ accordingly—and remove `assets/LICENSE` before building.
 
 アセットについて:
   本ディレクトリに同梱されているデフォルト GIF アセット（`default_running.gif`、
-  `default_long_running.gif`、`default_success.gif`、`default_failure.gif`）は、
+  `default_long_running.gif`、`default_success.gif`、`default_failure.gif`）
+  およびそれらを収録した README 用デモ GIF（`docs/assets/demo.gif`）は、
   作者のペットをモチーフに AI 生成ツールを用いて作成したオリジナルアセットです。
   リポジトリ直下の MIT License はこれらの GIF アセットには適用されません。
 
@@ -87,4 +91,5 @@ accordingly—and remove `assets/LICENSE` before building.
   `anim-runner` のソースコード自体は MIT License です。純粋な MIT License と
   してフォークや商用再配布を行いたい場合は、ビルド前に本ディレクトリ内の 4 つの
   GIF ファイルを同名のご自身の GIF ファイルへ差し替える（または削除のうえ
-  `assets/embed.go` を修正する）とともに、`assets/LICENSE` を削除してください。
+  `assets/embed.go` を修正する）とともに、`docs/assets/demo.gif` および
+  `assets/LICENSE` を削除してください。
