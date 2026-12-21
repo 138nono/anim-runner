@@ -5,6 +5,10 @@ import (
 	"image"
 	"image/color"
 	"image/gif"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -175,4 +179,99 @@ func TestDecodeGIF_SixelBandFloorAndWideShrink(t *testing.T) {
 	if oneRow.Height != 6 {
 		t.Errorf("1-row small-font sixel Height = %d, want 6", oneRow.Height)
 	}
+}
+
+type endlessZeroReader struct{}
+
+func (endlessZeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestDecodeGIF_RejectsDecompressionBombsAndOversizedInputs(t *testing.T) {
+	pal := color.Palette{color.RGBA{255, 0, 0, 255}}
+	tiny := image.NewPaletted(image.Rect(0, 0, 1, 1), pal)
+	baseGIF := encodeTestGIF(t, &gif.GIF{
+		Image:  []*image.Paletted{tiny},
+		Delay:  []int{5},
+		Config: image.Config{Width: 1, Height: 1},
+	})
+
+	t.Run("65535x65535 logical canvas header bomb", func(t *testing.T) {
+		bomb := append([]byte(nil), baseGIF...)
+		// Overwrite Logical Screen Descriptor Width & Height (bytes 6..9) with 65535.
+		bomb[6], bomb[7] = 0xff, 0xff
+		bomb[8], bomb[9] = 0xff, 0xff
+
+		_, err := DecodeBytes(bomb, DefaultOptions())
+		if err == nil || !strings.Contains(err.Error(), "exceeds maximum") {
+			t.Fatalf("DecodeBytes(65535x65535) error = %v, want exceeds maximum", err)
+		}
+	})
+
+	t.Run("excessive frame count", func(t *testing.T) {
+		frames := make([]*image.Paletted, MaxGIFFrames+1)
+		delays := make([]int, MaxGIFFrames+1)
+		for i := range frames {
+			frames[i] = tiny
+			delays[i] = 1
+		}
+		manyData := encodeTestGIF(t, &gif.GIF{
+			Image:  frames,
+			Delay:  delays,
+			Config: image.Config{Width: 1, Height: 1},
+		})
+		_, err := DecodeBytes(manyData, DefaultOptions())
+		if err == nil || !strings.Contains(err.Error(), "frame count") {
+			t.Fatalf("DecodeBytes(too many frames) error = %v, want frame count error", err)
+		}
+	})
+
+	t.Run("cumulative frame pixel budget exceeded before LZW decode", func(t *testing.T) {
+		// Build a minimal syntactically framed GIF stream with 5 frames claiming
+		// 4096x4096 each (5 * 16,777,216 = 83,886,080 > MaxDecodedFramePixels).
+		var raw bytes.Buffer
+		raw.WriteString("GIF89a")
+		// Logical screen 4096x4096, 2-color GCT (packed=0x80 -> 6 bytes GCT).
+		raw.Write([]byte{0x00, 0x10, 0x00, 0x10, 0x80, 0x00, 0x00})
+		raw.Write([]byte{0, 0, 0, 255, 255, 255})
+		for i := 0; i < 5; i++ {
+			// Image Descriptor: left=0, top=0, w=4096 (0x1000), h=4096 (0x1000), packed=0
+			raw.WriteByte(0x2c)
+			raw.Write([]byte{0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x10, 0x00})
+			// LZW min code size = 2, 1-byte dummy sub-block, block terminator 0x00.
+			raw.Write([]byte{0x02, 0x01, 0x00, 0x00})
+		}
+		raw.WriteByte(0x3b)
+
+		_, err := DecodeBytes(raw.Bytes(), DefaultOptions())
+		if err == nil || !strings.Contains(err.Error(), "cumulative frame pixels") {
+			t.Fatalf("DecodeBytes(cumulative pixel bomb) error = %v, want cumulative frame pixels error", err)
+		}
+	})
+
+	t.Run("unbounded stream capped at MaxGIFBytes", func(t *testing.T) {
+		_, err := DecodeGIF(io.LimitReader(endlessZeroReader{}, MaxGIFBytes+1024), DefaultOptions())
+		if err == nil || !strings.Contains(err.Error(), "limit") {
+			t.Fatalf("DecodeGIF(oversized stream) error = %v, want byte limit error", err)
+		}
+	})
+
+	t.Run("DecodeFile rejects directory and accepts symlink to regular GIF", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, err := DecodeFile(dir, DefaultOptions()); err == nil || !strings.Contains(err.Error(), "directory") {
+			t.Fatalf("DecodeFile(dir) error = %v, want directory error", err)
+		}
+
+		realPath := filepath.Join(dir, "ok.gif")
+		if err := os.WriteFile(realPath, baseGIF, 0o600); err != nil {
+			t.Fatalf("write ok.gif: %v", err)
+		}
+		linkPath := filepath.Join(dir, "link.gif")
+		if err := os.Symlink(realPath, linkPath); err == nil {
+			if _, derr := DecodeFile(linkPath, DefaultOptions()); derr != nil {
+				t.Fatalf("DecodeFile(symlink) unexpected error: %v", derr)
+			}
+		}
+	})
 }

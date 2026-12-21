@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,9 @@ import (
 	"github.com/138nono/anim-runner/internal/terminal"
 	"github.com/BurntSushi/toml"
 )
+
+// MaxConfigBytes is the maximum permitted size of a config.toml file (2 MiB).
+const MaxConfigBytes = 2 * 1024 * 1024
 
 // Config represents the user configuration loaded from config.toml.
 type Config struct {
@@ -143,7 +147,7 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
-	data, err := os.ReadFile(target)
+	data, err := readRegularConfigFile(target, MaxConfigBytes)
 	if err != nil {
 		if !explicit && errors.Is(err, os.ErrNotExist) {
 			return DefaultConfig(), nil
@@ -156,6 +160,54 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse config %q: %w", target, err)
 	}
 	return cfg, nil
+}
+
+func readRegularConfigFile(path string, maxBytes int64) ([]byte, error) {
+	// Stat before Open so named pipes (FIFOs) fail immediately without blocking in open(2).
+	preInfo, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if preInfo.IsDir() {
+		return nil, errors.New("path is a directory, expected a config file")
+	}
+	if !preInfo.Mode().IsRegular() {
+		return nil, errors.New("path is not a regular file, expected a config file")
+	}
+	if preInfo.Size() > maxBytes {
+		return nil, fmt.Errorf("file size %d exceeds %d-byte limit", preInfo.Size(), maxBytes)
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, errors.New("path is a directory, expected a config file")
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("path is not a regular file, expected a config file")
+	}
+	if info.Size() > maxBytes {
+		return nil, fmt.Errorf("file size %d exceeds %d-byte limit", info.Size(), maxBytes)
+	}
+
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("file size exceeds %d-byte limit", maxBytes)
+	}
+	return data, nil
 }
 
 // Parse decodes TOML bytes into a normalized Config rooted at baseDir.
@@ -298,6 +350,10 @@ func (c *Config) CheckGIFPaths() []string {
 		}
 		if !info.Mode().IsRegular() {
 			issues = append(issues, fmt.Sprintf("%s (%q): path is not a regular file, expected a GIF file", field, resolved))
+			return
+		}
+		if info.Size() > animation.MaxGIFBytes {
+			issues = append(issues, fmt.Sprintf("%s (%q): file size %d exceeds %d-byte limit", field, resolved, info.Size(), animation.MaxGIFBytes))
 			return
 		}
 		f, err := os.Open(resolved)

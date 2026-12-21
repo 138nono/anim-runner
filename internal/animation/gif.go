@@ -22,6 +22,17 @@ const (
 	DefaultMaxCols = 24
 	// DefaultMinFrameDelay is the minimum delay applied when a GIF specifies 0ms frames.
 	DefaultMinFrameDelay = 40 * time.Millisecond
+
+	// MaxGIFBytes is the maximum permitted input size of a GIF stream (32 MiB).
+	MaxGIFBytes = 32 * 1024 * 1024
+	// MaxCanvasDimension caps logical canvas and individual frame width/height
+	// to prevent multi-gigabyte RGBA allocations (GIF decompression bombs).
+	MaxCanvasDimension = 4096
+	// MaxGIFFrames caps the number of animation frames decoded from a single GIF.
+	MaxGIFFrames = 1000
+	// MaxDecodedFramePixels caps cumulative raw frame pixels (sum of w*h across
+	// all frames) before LZW decompression to bound peak memory usage (~64 MiB).
+	MaxDecodedFramePixels = 64 * 1024 * 1024
 )
 
 // Options configures GIF decoding and resizing.
@@ -82,8 +93,23 @@ type Sequence struct {
 	Rows   int
 }
 
-// DecodeFile reads and decodes a GIF file from disk.
+// DecodeFile reads and decodes a regular GIF file from disk within size limits.
 func DecodeFile(path string, opts Options) (*Sequence, error) {
+	// Stat before Open so named pipes (FIFOs) are rejected without blocking in open(2).
+	preInfo, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("open gif %q: %w", path, err)
+	}
+	if preInfo.IsDir() {
+		return nil, fmt.Errorf("open gif %q: path is a directory", path)
+	}
+	if !preInfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("open gif %q: path is not a regular file", path)
+	}
+	if preInfo.Size() > MaxGIFBytes {
+		return nil, fmt.Errorf("decode gif %q: file size %d exceeds %d-byte limit", path, preInfo.Size(), MaxGIFBytes)
+	}
+
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open gif %q: %w", path, err)
@@ -91,30 +117,80 @@ func DecodeFile(path string, opts Options) (*Sequence, error) {
 	defer func() {
 		_ = f.Close()
 	}()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat gif %q: %w", path, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("open gif %q: path is a directory", path)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("open gif %q: path is not a regular file", path)
+	}
+	if info.Size() > MaxGIFBytes {
+		return nil, fmt.Errorf("decode gif %q: file size %d exceeds %d-byte limit", path, info.Size(), MaxGIFBytes)
+	}
+
 	return DecodeGIF(f, opts)
 }
 
 // DecodeBytes decodes a GIF from an in-memory byte slice.
 func DecodeBytes(data []byte, opts Options) (*Sequence, error) {
-	return DecodeGIF(bytes.NewReader(data), opts)
+	if len(data) > MaxGIFBytes {
+		return nil, fmt.Errorf("decode gif: input size %d exceeds %d-byte limit", len(data), MaxGIFBytes)
+	}
+	return decodeGIFBytes(data, opts)
 }
 
 // DecodeGIF decodes a GIF stream, composites disposal frames into full RGBA
 // frames, and resizes them to fit the target terminal cell and pixel dimensions.
 func DecodeGIF(r io.Reader, opts Options) (*Sequence, error) {
+	data, err := readLimitedBytes(r, MaxGIFBytes)
+	if err != nil {
+		return nil, fmt.Errorf("decode gif: %w", err)
+	}
+	return decodeGIFBytes(data, opts)
+}
+
+func readLimitedBytes(r io.Reader, maxBytes int64) ([]byte, error) {
+	if r == nil {
+		return nil, errors.New("nil reader")
+	}
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("input exceeds %d-byte limit", maxBytes)
+	}
+	return data, nil
+}
+
+func decodeGIFBytes(data []byte, opts Options) (*Sequence, error) {
 	opts = opts.normalized()
 
-	g, err := gif.DecodeAll(r)
+	if err := inspectGIFLimits(data); err != nil {
+		return nil, fmt.Errorf("decode gif: %w", err)
+	}
+
+	g, err := gif.DecodeAll(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("decode gif: %w", err)
 	}
 	if len(g.Image) == 0 {
 		return nil, errors.New("decode gif: animation contains no frames")
 	}
+	if len(g.Image) > MaxGIFFrames {
+		return nil, fmt.Errorf("decode gif: frame count %d exceeds maximum %d", len(g.Image), MaxGIFFrames)
+	}
 
 	canvasW, canvasH := canvasDimensions(g)
 	if canvasW <= 0 || canvasH <= 0 {
 		return nil, fmt.Errorf("decode gif: invalid canvas size %dx%d", canvasW, canvasH)
+	}
+	if canvasW > MaxCanvasDimension || canvasH > MaxCanvasDimension {
+		return nil, fmt.Errorf("decode gif: canvas size %dx%d exceeds maximum %dx%d", canvasW, canvasH, MaxCanvasDimension, MaxCanvasDimension)
 	}
 
 	cols, rows, targetW, targetH := computeTargetDimensions(canvasW, canvasH, opts)
@@ -126,6 +202,14 @@ func DecodeGIF(r io.Reader, opts Options) (*Sequence, error) {
 	frames := make([]Frame, 0, len(g.Image))
 
 	for i, src := range g.Image {
+		if src == nil {
+			return nil, fmt.Errorf("decode gif: frame %d is nil", i)
+		}
+		sb := src.Bounds()
+		if sb.Dx() > MaxCanvasDimension || sb.Dy() > MaxCanvasDimension {
+			return nil, fmt.Errorf("decode gif: frame %d size %dx%d exceeds maximum %dx%d", i, sb.Dx(), sb.Dy(), MaxCanvasDimension, MaxCanvasDimension)
+		}
+
 		var disposal byte
 		if i < len(g.Disposal) {
 			disposal = g.Disposal[i]
@@ -136,7 +220,7 @@ func DecodeGIF(r io.Reader, opts Options) (*Sequence, error) {
 			prev = cloneRGBA(canvas)
 		}
 
-		draw.Draw(canvas, src.Bounds(), src, src.Bounds().Min, draw.Over)
+		draw.Draw(canvas, sb, src, sb.Min, draw.Over)
 
 		resized := scaleImage(canvas, targetW, targetH, useBilinear)
 		delay := frameDelay(g.Delay, i, opts.MinFrameDelay)
@@ -147,7 +231,7 @@ func DecodeGIF(r io.Reader, opts Options) (*Sequence, error) {
 
 		switch disposal {
 		case gif.DisposalBackground:
-			draw.Draw(canvas, src.Bounds(), image.Transparent, image.Point{}, draw.Src)
+			draw.Draw(canvas, sb, image.Transparent, image.Point{}, draw.Src)
 		case gif.DisposalPrevious:
 			if prev != nil {
 				canvas = prev
@@ -162,6 +246,151 @@ func DecodeGIF(r io.Reader, opts Options) (*Sequence, error) {
 		Cols:   cols,
 		Rows:   rows,
 	}, nil
+}
+
+// inspectGIFLimits scans GIF87a/GIF89a block headers prior to LZW decompression
+// so crafted decompression bombs (e.g. 65535x65535 logical canvas or thousands
+// of large single-color frames) are rejected before gif.DecodeAll allocates memory.
+// Malformed framing returns nil so gif.DecodeAll reports standard syntax errors.
+func inspectGIFLimits(data []byte) error {
+	if len(data) < 13 {
+		return nil
+	}
+	hdr := string(data[:6])
+	if hdr != "GIF87a" && hdr != "GIF89a" {
+		return nil
+	}
+
+	screenW := int(data[6]) | int(data[7])<<8
+	screenH := int(data[8]) | int(data[9])<<8
+	if screenW > MaxCanvasDimension || screenH > MaxCanvasDimension {
+		return fmt.Errorf("canvas size %dx%d exceeds maximum %dx%d", screenW, screenH, MaxCanvasDimension, MaxCanvasDimension)
+	}
+
+	pos := 13
+	if fields := data[10]; fields&0x80 != 0 {
+		pos += 3 * (1 << (1 + uint(fields&0x07)))
+	}
+	if pos > len(data) {
+		return nil
+	}
+
+	skipSubBlocks := func() bool {
+		for {
+			if pos >= len(data) {
+				return false
+			}
+			n := int(data[pos])
+			pos++
+			if n == 0 {
+				return true
+			}
+			if pos+n > len(data) {
+				return false
+			}
+			pos += n
+		}
+	}
+
+	frameCount := 0
+	var totalPixels int64
+
+	for pos < len(data) {
+		block := data[pos]
+		pos++
+
+		switch block {
+		case 0x3B: // Trailer
+			return nil
+
+		case 0x21: // Extension
+			if pos >= len(data) {
+				return nil
+			}
+			ext := data[pos]
+			pos++
+			switch ext {
+			case 0xF9: // Graphic Control Extension (fixed 6 bytes: 0x04 + 4 bytes + 0x00)
+				if pos+6 > len(data) || data[pos] != 4 || data[pos+5] != 0 {
+					return nil
+				}
+				pos += 6
+			case 0x01: // Plain Text Extension (13-byte header + sub-blocks)
+				if pos+13 > len(data) {
+					return nil
+				}
+				pos += 13
+				if !skipSubBlocks() {
+					return nil
+				}
+			case 0xFE: // Comment Extension
+				if !skipSubBlocks() {
+					return nil
+				}
+			case 0xFF: // Application Extension
+				if pos >= len(data) {
+					return nil
+				}
+				appSize := int(data[pos])
+				pos++
+				if pos+appSize > len(data) {
+					return nil
+				}
+				pos += appSize
+				if !skipSubBlocks() {
+					return nil
+				}
+			default:
+				return nil
+			}
+
+		case 0x2C: // Image Descriptor
+			if pos+9 > len(data) {
+				return nil
+			}
+			left := int(data[pos]) | int(data[pos+1])<<8
+			top := int(data[pos+2]) | int(data[pos+3])<<8
+			fw := int(data[pos+4]) | int(data[pos+5])<<8
+			fh := int(data[pos+6]) | int(data[pos+7])<<8
+			fields := data[pos+8]
+			pos += 9
+
+			frameCount++
+			if frameCount > MaxGIFFrames {
+				return fmt.Errorf("frame count exceeds maximum %d", MaxGIFFrames)
+			}
+			if fw > MaxCanvasDimension || fh > MaxCanvasDimension || left+fw > MaxCanvasDimension || top+fh > MaxCanvasDimension {
+				return fmt.Errorf("frame %d bounds (%d,%d)+%dx%d exceed maximum dimension %d", frameCount-1, left, top, fw, fh, MaxCanvasDimension)
+			}
+			if fw > 0 && fh > 0 {
+				totalPixels += int64(fw) * int64(fh)
+				if totalPixels > MaxDecodedFramePixels {
+					return fmt.Errorf("cumulative frame pixels (%d) exceed maximum %d", totalPixels, MaxDecodedFramePixels)
+				}
+			}
+
+			if fields&0x80 != 0 {
+				ctBytes := 3 * (1 << (1 + uint(fields&0x07)))
+				if pos+ctBytes > len(data) {
+					return nil
+				}
+				pos += ctBytes
+			}
+			// Skip LZW minimum code size byte + compressed image sub-blocks.
+			if pos >= len(data) {
+				return nil
+			}
+			pos++
+			if !skipSubBlocks() {
+				return nil
+			}
+
+		default:
+			return nil
+		}
+	}
+
+	return nil
 }
 
 func canvasDimensions(g *gif.GIF) (int, int) {
