@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/138nono/anim-runner/internal/state"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -25,6 +26,7 @@ func ComposeFinalLines(frame PrebakedFrame, status string, termWidth int) []stri
 }
 
 func composeLines(frame PrebakedFrame, status string, termWidth int, final bool) []string {
+	status = state.SanitizeStatusText(status)
 	switch frame.Mode {
 	case ModeKitty:
 		return composeKittyLines(frame, status, termWidth, final)
