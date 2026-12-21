@@ -12,6 +12,7 @@
 
 - 新しい Issue を作成する際は、`.github/ISSUE_TEMPLATE/` のテンプレート（**Bug Report / バグ報告** または **Feature Request / 機能要望**）をご利用ください（日本語・英語どちらでも記述できます）。
 - バグ報告の際は、問題が発生する端末で `anim-runner doctor` を実行し、出力結果を添えていただけると原因調査がスムーズになります（個人情報や公開したくないパスが含まれる場合は事前にマスクしてください）。
+- **セキュリティ脆弱性の報告**: 公開 Issue には投稿せず、[`SECURITY.md`](SECURITY.md) に記載の [Private Vulnerability Reporting](https://github.com/138nono/anim-runner/security/advisories/new) から非公開でご報告ください。
 
 ### 2. 開発環境とコマンド
 
@@ -50,6 +51,7 @@ make build-cross  # linux / darwin / windows (amd64 / arm64) の 6 ターゲッ�
 
 ### 5. 関連ドキュメント
 
+- [セキュリティポリシー (`SECURITY.md`)](SECURITY.md)
 - [開発ガイド (`docs/development.md`)](docs/development.md)
 - [要件定義・設計仕様書 (`docs/architecture/specification.md`)](docs/architecture/specification.md)
 - [設計・テスト・Git 運用ルール (`AGENTS.md`)](AGENTS.md)
@@ -64,6 +66,7 @@ Thank you for your interest in contributing to `anim-runner`! Bug reports, featu
 
 - Please use the templates under `.github/ISSUE_TEMPLATE/` (**Bug Report** or **Feature Request**) when opening an issue. Both English and Japanese are welcome.
 - For bug reports, running `anim-runner doctor` in the affected terminal and pasting its output helps diagnose terminal/renderer/config issues much faster (please review and redact any sensitive paths or values before posting).
+- **Security Vulnerabilities**: Please do **not** open a public Issue. Report vulnerabilities privately via [Private Vulnerability Reporting](https://github.com/138nono/anim-runner/security/advisories/new) as described in [`SECURITY.md`](SECURITY.md).
 
 ### 2. Development Setup & Commands
 
@@ -102,6 +105,7 @@ This repository separates the licenses of **source code** and **bundled GIF asse
 
 ### 5. Related Documentation
 
+- [Security Policy (`SECURITY.md`)](SECURITY.md)
 - [Development Guide (`docs/development.md`)](docs/development.md)
 - [Architecture Specification (`docs/architecture/specification.md`)](docs/architecture/specification.md)
 - [Engineering & Git Guidelines (`AGENTS.md`)](AGENTS.md)

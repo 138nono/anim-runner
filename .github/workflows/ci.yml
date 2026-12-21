@@ -46,6 +46,9 @@ jobs:
         with:
           version: v2.16.0
 
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
       - name: Build
         run: go build ./...
 

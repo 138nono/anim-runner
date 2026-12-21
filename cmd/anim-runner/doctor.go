@@ -108,6 +108,7 @@ func runDoctorWithDeps(args []string, deps doctorDeps) runner.ExitInfo {
 	if homeDir == nil {
 		homeDir = os.UserHomeDir
 	}
+	homeDirPath, _ := homeDir()
 	isTerminal := deps.isTerminal
 	if isTerminal == nil {
 		isTerminal = terminal.IsTerminal
@@ -353,8 +354,8 @@ func runDoctorWithDeps(args []string, deps doctorDeps) runner.ExitInfo {
 
 	_, _ = fmt.Fprintln(w)
 	_, _ = fmt.Fprintln(w, "[Config]")
-	_, _ = fmt.Fprintf(w, "  Path:            %s\n", resolvedConfigPath)
-	_, _ = fmt.Fprintf(w, "  Status:          %s\n", configStatus)
+	_, _ = fmt.Fprintf(w, "  Path:            %s\n", sanitizeDoctorEnvValue(shortenDoctorHome(resolvedConfigPath, homeDirPath)))
+	_, _ = fmt.Fprintf(w, "  Status:          %s\n", sanitizeDoctorEnvValue(shortenDoctorHome(configStatus, homeDirPath)))
 	if configValid {
 		_, _ = fmt.Fprintf(w, "  Defaults:        renderer=%s, height=%d, notify=%t, notify_protocol=%s\n",
 			configuredRenderer, cfg.Default.Height, resolvedDefault.Notify.Enabled, configuredNotifyProto)
@@ -376,11 +377,11 @@ func runDoctorWithDeps(args []string, deps doctorDeps) runner.ExitInfo {
 		if len(configNotes) > 0 {
 			_, _ = fmt.Fprintln(w, "  Warnings:")
 			for _, note := range configNotes {
-				_, _ = fmt.Fprintf(w, "    - %s\n", note)
+				_, _ = fmt.Fprintf(w, "    - %s\n", sanitizeDoctorEnvValue(shortenDoctorHome(note, homeDirPath)))
 			}
 		}
 	} else if configErr != nil {
-		_, _ = fmt.Fprintf(w, "  Error:           %v\n", configErr)
+		_, _ = fmt.Fprintf(w, "  Error:           %s\n", sanitizeDoctorEnvValue(shortenDoctorHome(configErr.Error(), homeDirPath)))
 	}
 
 	if !configValid {
@@ -403,6 +404,74 @@ func sanitizeDoctorEnvValue(s string) string {
 		}
 	}
 	return s
+}
+
+// shortenDoctorHome replaces occurrences of the user's home directory prefix
+// in diagnostic paths and error/warning messages with "~" so pasting
+// `anim-runner doctor` output into public Issues does not leak OS usernames.
+func shortenDoctorHome(s, home string) string {
+	home = strings.TrimSpace(home)
+	if s == "" || home == "" {
+		return s
+	}
+	trimmed := strings.TrimRight(home, `/\`)
+	if trimmed == "" || strings.HasSuffix(trimmed, ":") {
+		return s
+	}
+
+	out := replacePathPrefixTokens(s, trimmed, `\/`)
+	if strings.Contains(trimmed, `\`) {
+		escaped := strings.ReplaceAll(trimmed, `\`, `\\`)
+		out = replacePathPrefixTokens(out, escaped, `\/`)
+	}
+	return out
+}
+
+func replacePathPrefixTokens(s, prefix, seps string) string {
+	if prefix == "" || !strings.Contains(s, prefix) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	start := 0
+	for {
+		idx := strings.Index(s[start:], prefix)
+		if idx < 0 {
+			b.WriteString(s[start:])
+			break
+		}
+		absIdx := start + idx
+		afterIdx := absIdx + len(prefix)
+		validStart := absIdx == 0 || isPathTokenStartBoundary(s[absIdx-1])
+		validEnd := afterIdx == len(s) || strings.ContainsRune(seps, rune(s[afterIdx])) || isPathTokenEndBoundary(s[afterIdx])
+		if validStart && validEnd {
+			b.WriteString(s[start:absIdx])
+			b.WriteByte('~')
+			start = afterIdx
+		} else {
+			b.WriteString(s[start:afterIdx])
+			start = afterIdx
+		}
+	}
+	return b.String()
+}
+
+func isPathTokenStartBoundary(b byte) bool {
+	switch b {
+	case ' ', '\t', '"', '\'', '(', '[', '=':
+		return true
+	default:
+		return false
+	}
+}
+
+func isPathTokenEndBoundary(b byte) bool {
+	switch b {
+	case ' ', '\t', '\r', '\n', '"', '\'', ')', ']', ':', ';', ',':
+		return true
+	default:
+		return false
+	}
 }
 
 func describePassthroughReason(stdinTTY, stdoutTTY, stderrTTY bool, lookupEnv func(string) (string, bool)) string {

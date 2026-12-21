@@ -525,3 +525,101 @@ func TestDoctor_InvalidConfigWithDumbTermOmitsWhenEnabledOnOff(t *testing.T) {
 		t.Errorf("expected 'Effective:       off' in output:\n%s", out)
 	}
 }
+
+func TestDoctor_ShortensHomeDirInConfigPathErrorsAndWarnings(t *testing.T) {
+	secretHome := filepath.Join(t.TempDir(), "secret-alice-home")
+	cfgDir := filepath.Join(secretHome, ".config", "anim-runner")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatalf("mkdir cfgDir: %v", err)
+	}
+	cfgPath := filepath.Join(cfgDir, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("[default]\nrunning_gif = \"missing.gif\"\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	res := runDoctorWithDeps([]string{"--no-probe"}, doctorDeps{
+		stdin:      strings.NewReader(""),
+		stdout:     &stdout,
+		stderr:     &stderr,
+		lookupEnv:  testEnvLookup(map[string]string{"TERM": "xterm-256color"}),
+		homeDir:    func() (string, error) { return secretHome, nil },
+		isTerminal: func(uintptr) bool { return false },
+	})
+	if res.Code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", res.Code, stderr.String())
+	}
+	out := stdout.String()
+	if strings.Contains(out, "secret-alice-home") {
+		t.Fatalf("doctor leaked home directory username in valid/warning output:\n%s", out)
+	}
+	wantConfigRel := "~" + string(filepath.Separator) + filepath.Join(".config", "anim-runner", "config.toml")
+	if !strings.Contains(out, "Path:            "+wantConfigRel) {
+		t.Errorf("expected shortened config path %q in output:\n%s", wantConfigRel, out)
+	}
+
+	// Also verify invalid/missing explicit config path under homeDir does not leak username.
+	stdout.Reset()
+	stderr.Reset()
+	missingInHome := filepath.Join(secretHome, "missing-custom.toml")
+	resErr := runDoctorWithDeps([]string{"--config", missingInHome, "--no-probe"}, doctorDeps{
+		stdin:      strings.NewReader(""),
+		stdout:     &stdout,
+		stderr:     &stderr,
+		lookupEnv:  testEnvLookup(map[string]string{"TERM": "xterm-256color"}),
+		homeDir:    func() (string, error) { return secretHome, nil },
+		isTerminal: func(uintptr) bool { return false },
+	})
+	if resErr.Code != 1 {
+		t.Fatalf("exit code = %d, want 1", resErr.Code)
+	}
+	if strings.Contains(stdout.String(), "secret-alice-home") {
+		t.Fatalf("doctor leaked home directory username in error output:\n%s", stdout.String())
+	}
+
+	// Unit-check boundary rules (Unix, Windows, %q-escaped Windows, root, and prefix collisions).
+	unitCases := []struct {
+		name string
+		in   string
+		home string
+		want string
+	}{
+		{
+			name: "unix path and quoted warning",
+			in:   `default.running_gif ("/home/alice/.config/a.gif"): stat /home/alice/.config/a.gif: no such file`,
+			home: "/home/alice/",
+			want: `default.running_gif ("~/.config/a.gif"): stat ~/.config/a.gif: no such file`,
+		},
+		{
+			name: "windows raw and %q escaped paths",
+			in:   `default.running_gif ("C:\\Users\\alice\\gifs\\a.gif"): CreateFile C:\Users\alice\gifs\a.gif: missing`,
+			home: `C:\Users\alice\`,
+			want: `default.running_gif ("~\\gifs\\a.gif"): CreateFile ~\gifs\a.gif: missing`,
+		},
+		{
+			name: "does not corrupt sibling prefix or mid-path match",
+			in:   `/home/alice2/config.toml and /chroot/home/alice/config.toml`,
+			home: "/home/alice",
+			want: `/home/alice2/config.toml and /chroot/home/alice/config.toml`,
+		},
+		{
+			name: "ignores root home directories",
+			in:   `/etc/anim-runner/config.toml and C:\anim-runner\config.toml`,
+			home: "/",
+			want: `/etc/anim-runner/config.toml and C:\anim-runner\config.toml`,
+		},
+		{
+			name: "ignores windows drive root",
+			in:   `C:\Users\alice\config.toml`,
+			home: `C:\`,
+			want: `C:\Users\alice\config.toml`,
+		},
+	}
+	for _, tc := range unitCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shortenDoctorHome(tc.in, tc.home); got != tc.want {
+				t.Errorf("shortenDoctorHome(%q, %q) = %q, want %q", tc.in, tc.home, got, tc.want)
+			}
+		})
+	}
+}

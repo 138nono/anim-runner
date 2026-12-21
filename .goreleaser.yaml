@@ -4,12 +4,15 @@ project_name: anim-runner
 
 before:
   hooks:
-    - go mod tidy
+    - go mod verify
 
 builds:
   - id: anim-runner
     main: ./cmd/anim-runner
     binary: anim-runner
+    flags:
+      - -trimpath
+      - -mod=readonly
     env:
       - CGO_ENABLED=0
     goos:
