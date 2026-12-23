@@ -127,7 +127,7 @@ anim-runner/
 1. `gofmt -l .` によるフォーマット差分チェック
 2. `go vet ./...`
 3. `go test -race ./...`
-4. `golangci/golangci-lint-action`（`v9.3.0`・コミット SHA ピン留め、`version: v2.16.0`）による静的解析
+4. `golangci/golangci-lint-action`（`v10.0.0`・コミット SHA ピン留め、`version: v2.16.0`）による静的解析
 5. `govulncheck`（`golang.org/x/vuln/cmd/govulncheck@v1.11.0`）による標準ライブラリ・依存モジュールの既知脆弱性検査
 6. `go build ./...`
 7. 残り 5 ターゲット（`linux/arm64`、`darwin`/`windows` の `amd64`/`arm64`）向けクロスコンパイル検証
