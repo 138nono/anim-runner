@@ -16,8 +16,13 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// MaxConfigBytes is the maximum permitted size of a config.toml file (2 MiB).
-const MaxConfigBytes = 2 * 1024 * 1024
+const (
+	// MaxConfigBytes is the maximum permitted size of a config.toml file (256 KiB).
+	MaxConfigBytes = 256 * 1024
+	// MaxConfigNestingDepth caps '{' / '[' nesting depth in TOML inputs before
+	// decoding to prevent deeply nested inline-table / array OOM bombs.
+	MaxConfigNestingDepth = 64
+)
 
 // Config represents the user configuration loaded from config.toml.
 type Config struct {
@@ -163,30 +168,12 @@ func Load(path string) (*Config, error) {
 }
 
 func readRegularConfigFile(path string, maxBytes int64) ([]byte, error) {
-	// Stat before Open so named pipes (FIFOs) fail immediately without blocking in open(2).
-	preInfo, err := os.Stat(path)
-	if err != nil {
-		return nil, err
+	f, info, err := openRegularFileNonBlocking(path)
+	if f != nil {
+		defer func() {
+			_ = f.Close()
+		}()
 	}
-	if preInfo.IsDir() {
-		return nil, errors.New("path is a directory, expected a config file")
-	}
-	if !preInfo.Mode().IsRegular() {
-		return nil, errors.New("path is not a regular file, expected a config file")
-	}
-	if preInfo.Size() > maxBytes {
-		return nil, fmt.Errorf("file size %d exceeds %d-byte limit", preInfo.Size(), maxBytes)
-	}
-
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		_ = f.Close()
-	}()
-
-	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
@@ -212,6 +199,13 @@ func readRegularConfigFile(path string, maxBytes int64) ([]byte, error) {
 
 // Parse decodes TOML bytes into a normalized Config rooted at baseDir.
 func Parse(data []byte, baseDir string) (*Config, error) {
+	if len(data) > MaxConfigBytes {
+		return nil, fmt.Errorf("config size %d exceeds %d-byte limit", len(data), MaxConfigBytes)
+	}
+	if err := checkTOMLNestingDepth(data, MaxConfigNestingDepth); err != nil {
+		return nil, err
+	}
+
 	var cfg Config
 	md, err := toml.Decode(string(data), &cfg)
 	if err != nil {
@@ -339,7 +333,12 @@ func (c *Config) CheckGIFPaths() []string {
 		if resolved == "" {
 			return
 		}
-		info, err := os.Stat(resolved)
+		f, info, err := openRegularFileNonBlocking(resolved)
+		if f != nil {
+			defer func() {
+				_ = f.Close()
+			}()
+		}
 		if err != nil {
 			issues = append(issues, fmt.Sprintf("%s (%q): %v", field, resolved, err))
 			return
@@ -356,12 +355,6 @@ func (c *Config) CheckGIFPaths() []string {
 			issues = append(issues, fmt.Sprintf("%s (%q): file size %d exceeds %d-byte limit", field, resolved, info.Size(), animation.MaxGIFBytes))
 			return
 		}
-		f, err := os.Open(resolved)
-		if err != nil {
-			issues = append(issues, fmt.Sprintf("%s (%q): %v", field, resolved, err))
-			return
-		}
-		_ = f.Close()
 	}
 
 	check("default.running_gif", c.Default.RunningGIF)
@@ -426,6 +419,81 @@ func validateLogRules(scope string, rules []LogRule) error {
 	}
 	if _, err := state.NewLogMatcher(triggers); err != nil {
 		return fmt.Errorf("%s: %w", scope, err)
+	}
+	return nil
+}
+
+// checkTOMLNestingDepth bounds '{' and '[' nesting depth in TOML inputs
+// (skipping comments and quoted string literals) before invoking toml.Decode
+// so deeply nested inline tables or arrays cannot trigger OOM.
+func checkTOMLNestingDepth(data []byte, maxDepth int) error {
+	depth := 0
+	n := len(data)
+	for i := 0; i < n; i++ {
+		switch data[i] {
+		case '#':
+			for i < n && data[i] != '\n' {
+				i++
+			}
+		case '"':
+			if i+2 < n && data[i+1] == '"' && data[i+2] == '"' {
+				i += 3
+				for i < n {
+					if data[i] == '\\' {
+						i += 2
+						continue
+					}
+					if i+2 < n && data[i] == '"' && data[i+1] == '"' && data[i+2] == '"' {
+						i += 2
+						for i+1 < n && data[i+1] == '"' {
+							i++
+						}
+						break
+					}
+					i++
+				}
+			} else {
+				i++
+				for i < n && data[i] != '\n' {
+					if data[i] == '\\' {
+						i += 2
+						continue
+					}
+					if data[i] == '"' {
+						break
+					}
+					i++
+				}
+			}
+		case '\'':
+			if i+2 < n && data[i+1] == '\'' && data[i+2] == '\'' {
+				i += 3
+				for i < n {
+					if i+2 < n && data[i] == '\'' && data[i+1] == '\'' && data[i+2] == '\'' {
+						i += 2
+						for i+1 < n && data[i+1] == '\'' {
+							i++
+						}
+						break
+					}
+					i++
+				}
+			} else {
+				i++
+				for i < n && data[i] != '\n' && data[i] != '\'' {
+					i++
+				}
+			}
+		case '{', '[':
+			depth++
+			if depth > maxDepth {
+				return fmt.Errorf("config nesting depth exceeds maximum %d", maxDepth)
+			}
+		case '}', ']':
+			if depth > 0 {
+				depth--
+			}
+		}
 	}
 	return nil
 }

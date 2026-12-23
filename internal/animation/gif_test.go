@@ -273,5 +273,110 @@ func TestDecodeGIF_RejectsDecompressionBombsAndOversizedInputs(t *testing.T) {
 				t.Fatalf("DecodeFile(symlink) unexpected error: %v", derr)
 			}
 		}
+
+		// Oversized file on disk should be rejected before reading.
+		hugePath := filepath.Join(dir, "huge.gif")
+		hf, err := os.Create(hugePath)
+		if err != nil {
+			t.Fatalf("create huge.gif: %v", err)
+		}
+		if err := hf.Truncate(MaxGIFBytes + 1); err != nil {
+			_ = hf.Close()
+			t.Fatalf("truncate huge.gif: %v", err)
+		}
+		_ = hf.Close()
+		if _, err := DecodeFile(hugePath, DefaultOptions()); err == nil || !strings.Contains(err.Error(), "limit") {
+			t.Fatalf("DecodeFile(huge.gif) error = %v, want size limit error", err)
+		}
+	})
+
+	t.Run("composited canvas amplification bomb (4096x4096 screen with 1000 1x1 frames)", func(t *testing.T) {
+		var raw bytes.Buffer
+		raw.WriteString("GIF89a")
+		// Logical screen 4096x4096, 2-color GCT (packed=0x80 -> 6 bytes GCT).
+		raw.Write([]byte{0x00, 0x10, 0x00, 0x10, 0x80, 0x00, 0x00})
+		raw.Write([]byte{0, 0, 0, 255, 255, 255})
+		for i := 0; i < MaxGIFFrames; i++ {
+			raw.WriteByte(0x2c)
+			// 1x1 frame at (0,0) -> raw totalPixels is only 1000, but composited is 16.7B.
+			raw.Write([]byte{0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00})
+			raw.Write([]byte{0x02, 0x01, 0x00, 0x00})
+		}
+		raw.WriteByte(0x3b)
+
+		_, err := DecodeBytes(raw.Bytes(), DefaultOptions())
+		if err == nil || !strings.Contains(err.Error(), "composited pixels") {
+			t.Fatalf("DecodeBytes(composited amplification bomb) error = %v, want composited pixels error", err)
+		}
+	})
+
+	t.Run("accepts exact MaxGIFFrames boundary", func(t *testing.T) {
+		frames := make([]*image.Paletted, MaxGIFFrames)
+		delays := make([]int, MaxGIFFrames)
+		for i := range frames {
+			frames[i] = tiny
+			delays[i] = 1
+		}
+		exactData := encodeTestGIF(t, &gif.GIF{
+			Image:  frames,
+			Delay:  delays,
+			Config: image.Config{Width: 1, Height: 1},
+		})
+		seq, err := DecodeBytes(exactData, DefaultOptions())
+		if err != nil {
+			t.Fatalf("DecodeBytes(exact MaxGIFFrames) unexpected error: %v", err)
+		}
+		if len(seq.Frames) != MaxGIFFrames {
+			t.Fatalf("len(Frames) = %d, want %d", len(seq.Frames), MaxGIFFrames)
+		}
+	})
+
+	t.Run("accepts valid GIF with NETSCAPE2.0, Comment, PlainText extensions and DisposalPrevious", func(t *testing.T) {
+		pal3 := color.Palette{
+			color.RGBA{0, 0, 0, 0},
+			color.RGBA{255, 0, 0, 255},
+			color.RGBA{0, 0, 255, 255},
+		}
+		f0 := image.NewPaletted(image.Rect(0, 0, 4, 4), pal3)
+		f0.SetColorIndex(0, 0, 1) // red
+		f1 := image.NewPaletted(image.Rect(0, 0, 2, 2), pal3)
+		f1.SetColorIndex(0, 0, 2) // blue over (0,0), disposed as Previous
+		f2 := image.NewPaletted(image.Rect(2, 2, 4, 4), pal3)
+		f2.SetColorIndex(2, 2, 2) // blue at (2,2); (0,0) should revert to red
+
+		encoded := encodeTestGIF(t, &gif.GIF{
+			Image:     []*image.Paletted{f0, f1, f2},
+			Delay:     []int{5, 5, 5},
+			Disposal:  []byte{gif.DisposalNone, gif.DisposalPrevious, gif.DisposalNone},
+			LoopCount: 0, // emits NETSCAPE2.0 Application Extension
+			Config:    image.Config{Width: 4, Height: 4},
+		})
+
+		// Inject Comment (0xFE) and Plain Text (0x01) extensions before the final trailer (0x3B).
+		if encoded[len(encoded)-1] != 0x3b {
+			t.Fatalf("encoded GIF missing trailer 0x3b")
+		}
+		var withExt bytes.Buffer
+		withExt.Write(encoded[:len(encoded)-1])
+		// Comment Extension: 0x21 0xFE <len=5> "hello" 0x00
+		withExt.Write([]byte{0x21, 0xfe, 5, 'h', 'e', 'l', 'l', 'o', 0x00})
+		// Plain Text Extension: 0x21 0x01 0x0C <12 header bytes> <len=2> "hi" 0x00
+		withExt.Write([]byte{0x21, 0x01, 0x0c, 0, 0, 0, 0, 4, 0, 4, 0, 4, 4, 0, 1, 2, 'h', 'i', 0x00})
+		withExt.WriteByte(0x3b)
+
+		seq, err := DecodeBytes(withExt.Bytes(), Options{TargetRows: 2, MaxCols: 10})
+		if err != nil {
+			t.Fatalf("DecodeBytes(valid extensions + DisposalPrevious) error = %v", err)
+		}
+		if len(seq.Frames) != 3 {
+			t.Fatalf("len(Frames) = %d, want 3", len(seq.Frames))
+		}
+		// Frame 1 overwrote (0,0) with blue; Frame 2 must restore (0,0) back to red via DisposalPrevious.
+		if got := seq.Frames[1].Image.RGBAAt(0, 0); got != (color.RGBA{0, 0, 255, 255}) {
+			t.Errorf("frame 1 (0,0) = %v, want blue", got)
+		}
+		if got := seq.Frames[2].Image.RGBAAt(0, 0); got != (color.RGBA{255, 0, 0, 255}) {
+			t.Errorf("frame 2 (0,0) = %v, want restored red", got)
+		}
 	})
 }
