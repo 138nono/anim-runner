@@ -103,75 +103,47 @@ func FormatStatusWithLabel(label, command string, elapsed time.Duration) string 
 	return fmt.Sprintf("%s: %s (%.1fs)", lbl, command, elapsed.Seconds())
 }
 
-// SanitizeStatusText strips ANSI/OSC/DCS/APC terminal escape sequences,
-// 8-bit C1 control sequences, C0/DEL/C1 control characters, BiDi overrides,
-// and invalid UTF-8 bytes, while normalizing newlines and tabs into single
-// spaces so status text can never inject escape sequences or break single-line
-// footer row tracking.
+// SanitizeStatusText strips 7-bit ANSI/OSC/DCS/APC/PM/SOS/nF terminal escape
+// sequences, 8-bit C1 control sequences (including mixed 7-bit/8-bit ST
+// terminators), C0/DEL/C1 control characters, Unicode BiDi controls, and
+// invalid UTF-8 bytes in a single pass, while normalizing newlines and tabs
+// into single spaces so status text can never inject escape sequences or break
+// single-line footer row tracking.
 func SanitizeStatusText(s string) string {
 	if isCleanSingleLine(s) {
 		return s
 	}
 
-	// Strip 7-bit ESC-prefixed CSI/OSC/DCS/APC/PM/SOS/nF sequences first.
-	cleaned := StripANSI(s)
-
 	var b strings.Builder
-	b.Grow(len(cleaned))
+	b.Grow(len(s))
 
 	pendingBreakSpace := false
 	lastWasSpace := false
 
 	i := 0
-	for i < len(cleaned) {
-		r, size := utf8.DecodeRuneInString(cleaned[i:])
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
 		if r == utf8.RuneError && size == 1 {
 			i++
 			continue
 		}
 		i += size
 
-		// Skip 8-bit C1 control sequences decoded as actual Unicode C1 codepoints
-		// (never triggered by UTF-8 continuation bytes of multi-byte characters).
+		// Parse 7-bit ESC and 8-bit C1 sequences (decoded as actual Unicode C1
+		// codepoints, never UTF-8 continuation bytes) in a single pass so mixed
+		// 7-bit/8-bit ST terminators and interrupted sequences are handled cleanly.
 		switch r {
-		case 0x9b: // C1 CSI: skip parameters until final byte 0x40..0x7E
-			for i < len(cleaned) {
-				r2, sz2 := utf8.DecodeRuneInString(cleaned[i:])
-				if r2 == utf8.RuneError && sz2 == 1 {
-					i++
-					continue
-				}
-				i += sz2
-				if r2 >= 0x40 && r2 <= 0x7e {
-					break
-				}
-			}
+		case 0x1b: // 7-bit ESC introducer
+			i = skipESCSequence(s, i)
 			continue
-		case 0x9d: // C1 OSC: skip until BEL (0x07) or C1 ST (0x9C)
-			for i < len(cleaned) {
-				r2, sz2 := utf8.DecodeRuneInString(cleaned[i:])
-				if r2 == utf8.RuneError && sz2 == 1 {
-					i++
-					continue
-				}
-				i += sz2
-				if r2 == 0x07 || r2 == 0x9c {
-					break
-				}
-			}
+		case 0x9b: // 8-bit C1 CSI
+			i = skipCSISequence(s, i)
 			continue
-		case 0x90, 0x98, 0x9e, 0x9f: // C1 DCS / SOS / PM / APC: skip until C1 ST (0x9C)
-			for i < len(cleaned) {
-				r2, sz2 := utf8.DecodeRuneInString(cleaned[i:])
-				if r2 == utf8.RuneError && sz2 == 1 {
-					i++
-					continue
-				}
-				i += sz2
-				if r2 == 0x9c {
-					break
-				}
-			}
+		case 0x9d: // 8-bit C1 OSC
+			i = skipOSCSequence(s, i)
+			continue
+		case 0x90, 0x98, 0x9e, 0x9f: // 8-bit C1 DCS / SOS / PM / APC
+			i = skipStringSequence(s, i)
 			continue
 		}
 
@@ -206,6 +178,101 @@ func SanitizeStatusText(s string) string {
 	return b.String()
 }
 
+func skipESCSequence(s string, i int) int {
+	if i >= len(s) {
+		return i
+	}
+	next := s[i]
+	switch next {
+	case '[':
+		return skipCSISequence(s, i+1)
+	case ']':
+		return skipOSCSequence(s, i+1)
+	case 'P', '_', '^', 'X':
+		return skipStringSequence(s, i+1)
+	default:
+		if next >= 0x20 && next <= 0x2f {
+			// nF escape sequence: ESC <0x20..0x2F>+ <0x30..0x7E> (e.g. ESC ( B)
+			j := i + 1
+			for j < len(s) && s[j] >= 0x20 && s[j] <= 0x2f {
+				j++
+			}
+			if j < len(s) && s[j] >= 0x30 && s[j] <= 0x7e {
+				j++
+			}
+			return j
+		}
+		if next >= 0x30 && next <= 0x7e {
+			// 2-byte ESC sequence (e.g. ESC 7, ESC 8, ESC c).
+			return i + 1
+		}
+		// Leave repeated ESC, C0 controls, or multi-byte UTF-8 lead bytes intact
+		// for the outer loop to process.
+		return i
+	}
+}
+
+// skipCSISequence skips ECMA-48 CSI parameter/intermediate bytes (0x20..0x3F)
+// and an optional final byte (0x40..0x7E). Out-of-range runes (non-ASCII,
+// other C0/C1 controls, or invalid UTF-8) terminate without being consumed.
+func skipCSISequence(s string, i int) int {
+	for i < len(s) {
+		r2, sz2 := utf8.DecodeRuneInString(s[i:])
+		if r2 == utf8.RuneError && sz2 == 1 {
+			break
+		}
+		if r2 >= 0x20 && r2 <= 0x3f {
+			i += sz2
+			continue
+		}
+		if r2 >= 0x40 && r2 <= 0x7e {
+			i += sz2
+		}
+		break
+	}
+	return i
+}
+
+// skipOSCSequence skips an OSC payload terminated by BEL (0x07), 7-bit ST
+// (ESC \), or 8-bit ST (U+009C).
+func skipOSCSequence(s string, i int) int {
+	for i < len(s) {
+		r2, sz2 := utf8.DecodeRuneInString(s[i:])
+		if r2 == utf8.RuneError && sz2 == 1 {
+			i++
+			continue
+		}
+		if r2 == 0x07 || r2 == 0x9c {
+			return i + sz2
+		}
+		if r2 == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
+			return i + 2
+		}
+		i += sz2
+	}
+	return i
+}
+
+// skipStringSequence skips a DCS/SOS/PM/APC payload terminated by 7-bit ST
+// (ESC \) or 8-bit ST (U+009C).
+func skipStringSequence(s string, i int) int {
+	for i < len(s) {
+		r2, sz2 := utf8.DecodeRuneInString(s[i:])
+		if r2 == utf8.RuneError && sz2 == 1 {
+			i++
+			continue
+		}
+		if r2 == 0x9c {
+			return i + sz2
+		}
+		if r2 == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
+			return i + 2
+		}
+		i += sz2
+	}
+	return i
+}
+
 func isCleanSingleLine(s string) bool {
 	if !utf8.ValidString(s) {
 		return false
@@ -231,8 +298,9 @@ func isUnsafeStatusRune(r rune) bool {
 	if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 		return true
 	}
-	// Strip Unicode bidirectional override/isolate controls (CWE-1007).
-	if (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069') {
+	// Strip Unicode bidirectional controls (CWE-1007): overrides, isolates, and directional marks.
+	if (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069') ||
+		r == '\u200e' || r == '\u200f' || r == '\u061c' {
 		return true
 	}
 	return false

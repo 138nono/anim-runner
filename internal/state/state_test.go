@@ -134,14 +134,44 @@ func TestSanitizeStatusText_AndFormatStatus(t *testing.T) {
 			want: "run done",
 		},
 		{
-			name: "strips C0 DEL BiDi overrides and invalid UTF-8 bytes",
-			in:   "file_\u202etxt.exe\x07\x08\x7f" + string([]byte{0xff, 0xfe}),
+			name: "strips C0 DEL BiDi overrides, directional marks, and invalid UTF-8 bytes",
+			in:   "file_\u202etxt\u200e\u200f\u061c.exe\x07\x08\x7f" + string([]byte{0xff, 0xfe}),
 			want: "file_txt.exe",
 		},
 		{
 			name: "preserves emoji with 0x9F UTF-8 byte, ZWJ, combining marks, and Japanese",
 			in:   "🔨 👨\u200d💻 Re\u0301sume\u0301 ビルド実行中",
 			want: "🔨 👨\u200d💻 Re\u0301sume\u0301 ビルド実行中",
+		},
+		{
+			name: "handles mixed 7-bit/8-bit ST terminators without swallowing trailing text",
+			in:   "cmd \u009d0;title\x1b\\mid \x1b]0;title\u009cmid2 \u009fGa=d\x1b\\mid3 \x1b_Ga=d\u009cok",
+			want: "cmd mid mid2 mid3 ok",
+		},
+		{
+			name: "preserves multibyte UTF-8 and emoji on slow path with ANSI and newlines",
+			in:   "\x1b[31m🔨 👨\u200d💻 日本語\nテスト\x1b[0m",
+			want: "🔨 👨\u200d💻 日本語 テスト",
+		},
+		{
+			name: "does not swallow multibyte UTF-8 after ESC or malformed C1 CSI",
+			in:   "\x1b日本語 \u009b日本語abc \x1b(日本語",
+			want: "日本語 日本語abc 日本語",
+		},
+		{
+			name: "handles repeated ESC and interrupted 7-bit/8-bit CSI before OSC",
+			in:   "\x1b\x1b]52;c;evil\x07ok1 \x1b[1\x1b]52;c;evil\x07ok2 \u009b1\u009d52;c;evil\u009cok3",
+			want: "ok1 ok2 ok3",
+		},
+		{
+			name: "prevents cross-sequence invalid UTF-8 byte splicing into C1 CSI",
+			in:   "\xc2\x1b[0m\x9b31mok",
+			want: "31mok",
+		},
+		{
+			name: "normalizes Unicode line breaks and drops unterminated 8-bit C1 OSC",
+			in:   "a\u0085b\u2028c\u2029d\u009d52;c;unterminated",
+			want: "a b c d",
 		},
 	}
 
