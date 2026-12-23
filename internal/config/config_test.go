@@ -1,8 +1,10 @@
 package config
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -768,5 +770,53 @@ success_gif = "missing_go_ok.gif"
 	issues := cfg.CheckGIFPaths()
 	if len(issues) != 3 {
 		t.Fatalf("CheckGIFPaths() returned %d issues (%v), want 3", len(issues), issues)
+	}
+}
+
+func TestLoad_RejectsDirectoryAndOversizedFile(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "directory") {
+		t.Fatalf("Load(dir) error = %v, want directory error", err)
+	}
+
+	hugePath := filepath.Join(dir, "huge.toml")
+	f, err := os.Create(hugePath)
+	if err != nil {
+		t.Fatalf("create huge.toml: %v", err)
+	}
+	if err := f.Truncate(MaxConfigBytes + 1); err != nil {
+		_ = f.Close()
+		t.Fatalf("truncate huge.toml: %v", err)
+	}
+	_ = f.Close()
+
+	if _, err := Load(hugePath); err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Fatalf("Load(huge.toml) error = %v, want size limit error", err)
+	}
+
+	// Direct Parse() calls must also enforce MaxConfigBytes and MaxConfigNestingDepth.
+	oversized := bytes.Repeat([]byte(" "), MaxConfigBytes+1)
+	if _, err := Parse(oversized, dir); err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Fatalf("Parse(oversized) error = %v, want size limit error", err)
+	}
+
+	var deepTOML strings.Builder
+	deepTOML.WriteString("a = ")
+	for i := 0; i < MaxConfigNestingDepth+5; i++ {
+		deepTOML.WriteString("{a=")
+	}
+	deepTOML.WriteByte('1')
+	for i := 0; i < MaxConfigNestingDepth+5; i++ {
+		deepTOML.WriteByte('}')
+	}
+	if _, err := Parse([]byte(deepTOML.String()), dir); err == nil || !strings.Contains(err.Error(), "nesting depth") {
+		t.Fatalf("Parse(deeply nested inline table) error = %v, want nesting depth error", err)
+	}
+
+	// Braces/brackets inside comments and string literals must not trigger false positives.
+	manyCommentAndRegexBraces := strings.Repeat("# {{{[[[\n", MaxConfigNestingDepth+10) +
+		"[[log_rules]]\nname = \"re\"\npattern = \"" + strings.Repeat("\\\\[", MaxConfigNestingDepth+5) + "\"\n"
+	if _, err := Parse([]byte(manyCommentAndRegexBraces), dir); err != nil {
+		t.Fatalf("Parse(braces in comments and strings) unexpected error: %v", err)
 	}
 }

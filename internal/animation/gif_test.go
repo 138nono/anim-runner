@@ -5,6 +5,10 @@ import (
 	"image"
 	"image/color"
 	"image/gif"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -175,4 +179,204 @@ func TestDecodeGIF_SixelBandFloorAndWideShrink(t *testing.T) {
 	if oneRow.Height != 6 {
 		t.Errorf("1-row small-font sixel Height = %d, want 6", oneRow.Height)
 	}
+}
+
+type endlessZeroReader struct{}
+
+func (endlessZeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestDecodeGIF_RejectsDecompressionBombsAndOversizedInputs(t *testing.T) {
+	pal := color.Palette{color.RGBA{255, 0, 0, 255}}
+	tiny := image.NewPaletted(image.Rect(0, 0, 1, 1), pal)
+	baseGIF := encodeTestGIF(t, &gif.GIF{
+		Image:  []*image.Paletted{tiny},
+		Delay:  []int{5},
+		Config: image.Config{Width: 1, Height: 1},
+	})
+
+	t.Run("65535x65535 logical canvas header bomb", func(t *testing.T) {
+		bomb := append([]byte(nil), baseGIF...)
+		// Overwrite Logical Screen Descriptor Width & Height (bytes 6..9) with 65535.
+		bomb[6], bomb[7] = 0xff, 0xff
+		bomb[8], bomb[9] = 0xff, 0xff
+
+		_, err := DecodeBytes(bomb, DefaultOptions())
+		if err == nil || !strings.Contains(err.Error(), "exceeds maximum") {
+			t.Fatalf("DecodeBytes(65535x65535) error = %v, want exceeds maximum", err)
+		}
+	})
+
+	t.Run("excessive frame count", func(t *testing.T) {
+		frames := make([]*image.Paletted, MaxGIFFrames+1)
+		delays := make([]int, MaxGIFFrames+1)
+		for i := range frames {
+			frames[i] = tiny
+			delays[i] = 1
+		}
+		manyData := encodeTestGIF(t, &gif.GIF{
+			Image:  frames,
+			Delay:  delays,
+			Config: image.Config{Width: 1, Height: 1},
+		})
+		_, err := DecodeBytes(manyData, DefaultOptions())
+		if err == nil || !strings.Contains(err.Error(), "frame count") {
+			t.Fatalf("DecodeBytes(too many frames) error = %v, want frame count error", err)
+		}
+	})
+
+	t.Run("cumulative frame pixel budget exceeded before LZW decode", func(t *testing.T) {
+		// Build a minimal syntactically framed GIF stream with 5 frames claiming
+		// 4096x4096 each (5 * 16,777,216 = 83,886,080 > MaxDecodedFramePixels).
+		var raw bytes.Buffer
+		raw.WriteString("GIF89a")
+		// Logical screen 4096x4096, 2-color GCT (packed=0x80 -> 6 bytes GCT).
+		raw.Write([]byte{0x00, 0x10, 0x00, 0x10, 0x80, 0x00, 0x00})
+		raw.Write([]byte{0, 0, 0, 255, 255, 255})
+		for i := 0; i < 5; i++ {
+			// Image Descriptor: left=0, top=0, w=4096 (0x1000), h=4096 (0x1000), packed=0
+			raw.WriteByte(0x2c)
+			raw.Write([]byte{0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x10, 0x00})
+			// LZW min code size = 2, 1-byte dummy sub-block, block terminator 0x00.
+			raw.Write([]byte{0x02, 0x01, 0x00, 0x00})
+		}
+		raw.WriteByte(0x3b)
+
+		_, err := DecodeBytes(raw.Bytes(), DefaultOptions())
+		if err == nil || !strings.Contains(err.Error(), "cumulative frame pixels") {
+			t.Fatalf("DecodeBytes(cumulative pixel bomb) error = %v, want cumulative frame pixels error", err)
+		}
+	})
+
+	t.Run("unbounded stream capped at MaxGIFBytes", func(t *testing.T) {
+		_, err := DecodeGIF(io.LimitReader(endlessZeroReader{}, MaxGIFBytes+1024), DefaultOptions())
+		if err == nil || !strings.Contains(err.Error(), "limit") {
+			t.Fatalf("DecodeGIF(oversized stream) error = %v, want byte limit error", err)
+		}
+	})
+
+	t.Run("DecodeFile rejects directory and accepts symlink to regular GIF", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, err := DecodeFile(dir, DefaultOptions()); err == nil || !strings.Contains(err.Error(), "directory") {
+			t.Fatalf("DecodeFile(dir) error = %v, want directory error", err)
+		}
+
+		realPath := filepath.Join(dir, "ok.gif")
+		if err := os.WriteFile(realPath, baseGIF, 0o600); err != nil {
+			t.Fatalf("write ok.gif: %v", err)
+		}
+		linkPath := filepath.Join(dir, "link.gif")
+		if err := os.Symlink(realPath, linkPath); err == nil {
+			if _, derr := DecodeFile(linkPath, DefaultOptions()); derr != nil {
+				t.Fatalf("DecodeFile(symlink) unexpected error: %v", derr)
+			}
+		}
+
+		// Oversized file on disk should be rejected before reading.
+		hugePath := filepath.Join(dir, "huge.gif")
+		hf, err := os.Create(hugePath)
+		if err != nil {
+			t.Fatalf("create huge.gif: %v", err)
+		}
+		if err := hf.Truncate(MaxGIFBytes + 1); err != nil {
+			_ = hf.Close()
+			t.Fatalf("truncate huge.gif: %v", err)
+		}
+		_ = hf.Close()
+		if _, err := DecodeFile(hugePath, DefaultOptions()); err == nil || !strings.Contains(err.Error(), "limit") {
+			t.Fatalf("DecodeFile(huge.gif) error = %v, want size limit error", err)
+		}
+	})
+
+	t.Run("composited canvas amplification bomb (4096x4096 screen with 1000 1x1 frames)", func(t *testing.T) {
+		var raw bytes.Buffer
+		raw.WriteString("GIF89a")
+		// Logical screen 4096x4096, 2-color GCT (packed=0x80 -> 6 bytes GCT).
+		raw.Write([]byte{0x00, 0x10, 0x00, 0x10, 0x80, 0x00, 0x00})
+		raw.Write([]byte{0, 0, 0, 255, 255, 255})
+		for i := 0; i < MaxGIFFrames; i++ {
+			raw.WriteByte(0x2c)
+			// 1x1 frame at (0,0) -> raw totalPixels is only 1000, but composited is 16.7B.
+			raw.Write([]byte{0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00})
+			raw.Write([]byte{0x02, 0x01, 0x00, 0x00})
+		}
+		raw.WriteByte(0x3b)
+
+		_, err := DecodeBytes(raw.Bytes(), DefaultOptions())
+		if err == nil || !strings.Contains(err.Error(), "composited pixels") {
+			t.Fatalf("DecodeBytes(composited amplification bomb) error = %v, want composited pixels error", err)
+		}
+	})
+
+	t.Run("accepts exact MaxGIFFrames boundary", func(t *testing.T) {
+		frames := make([]*image.Paletted, MaxGIFFrames)
+		delays := make([]int, MaxGIFFrames)
+		for i := range frames {
+			frames[i] = tiny
+			delays[i] = 1
+		}
+		exactData := encodeTestGIF(t, &gif.GIF{
+			Image:  frames,
+			Delay:  delays,
+			Config: image.Config{Width: 1, Height: 1},
+		})
+		seq, err := DecodeBytes(exactData, DefaultOptions())
+		if err != nil {
+			t.Fatalf("DecodeBytes(exact MaxGIFFrames) unexpected error: %v", err)
+		}
+		if len(seq.Frames) != MaxGIFFrames {
+			t.Fatalf("len(Frames) = %d, want %d", len(seq.Frames), MaxGIFFrames)
+		}
+	})
+
+	t.Run("accepts valid GIF with NETSCAPE2.0, Comment, PlainText extensions and DisposalPrevious", func(t *testing.T) {
+		pal3 := color.Palette{
+			color.RGBA{0, 0, 0, 0},
+			color.RGBA{255, 0, 0, 255},
+			color.RGBA{0, 0, 255, 255},
+		}
+		f0 := image.NewPaletted(image.Rect(0, 0, 4, 4), pal3)
+		f0.SetColorIndex(0, 0, 1) // red
+		f1 := image.NewPaletted(image.Rect(0, 0, 2, 2), pal3)
+		f1.SetColorIndex(0, 0, 2) // blue over (0,0), disposed as Previous
+		f2 := image.NewPaletted(image.Rect(2, 2, 4, 4), pal3)
+		f2.SetColorIndex(2, 2, 2) // blue at (2,2); (0,0) should revert to red
+
+		encoded := encodeTestGIF(t, &gif.GIF{
+			Image:     []*image.Paletted{f0, f1, f2},
+			Delay:     []int{5, 5, 5},
+			Disposal:  []byte{gif.DisposalNone, gif.DisposalPrevious, gif.DisposalNone},
+			LoopCount: 0, // emits NETSCAPE2.0 Application Extension
+			Config:    image.Config{Width: 4, Height: 4},
+		})
+
+		// Inject Comment (0xFE) and Plain Text (0x01) extensions before the final trailer (0x3B).
+		if encoded[len(encoded)-1] != 0x3b {
+			t.Fatalf("encoded GIF missing trailer 0x3b")
+		}
+		var withExt bytes.Buffer
+		withExt.Write(encoded[:len(encoded)-1])
+		// Comment Extension: 0x21 0xFE <len=5> "hello" 0x00
+		withExt.Write([]byte{0x21, 0xfe, 5, 'h', 'e', 'l', 'l', 'o', 0x00})
+		// Plain Text Extension: 0x21 0x01 0x0C <12 header bytes> <len=2> "hi" 0x00
+		withExt.Write([]byte{0x21, 0x01, 0x0c, 0, 0, 0, 0, 4, 0, 4, 0, 4, 4, 0, 1, 2, 'h', 'i', 0x00})
+		withExt.WriteByte(0x3b)
+
+		seq, err := DecodeBytes(withExt.Bytes(), Options{TargetRows: 2, MaxCols: 10})
+		if err != nil {
+			t.Fatalf("DecodeBytes(valid extensions + DisposalPrevious) error = %v", err)
+		}
+		if len(seq.Frames) != 3 {
+			t.Fatalf("len(Frames) = %d, want 3", len(seq.Frames))
+		}
+		// Frame 1 overwrote (0,0) with blue; Frame 2 must restore (0,0) back to red via DisposalPrevious.
+		if got := seq.Frames[1].Image.RGBAAt(0, 0); got != (color.RGBA{0, 0, 255, 255}) {
+			t.Errorf("frame 1 (0,0) = %v, want blue", got)
+		}
+		if got := seq.Frames[2].Image.RGBAAt(0, 0); got != (color.RGBA{255, 0, 0, 255}) {
+			t.Errorf("frame 2 (0,0) = %v, want restored red", got)
+		}
+	})
 }
