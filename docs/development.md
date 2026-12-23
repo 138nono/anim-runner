@@ -142,7 +142,7 @@ anim-runner/
 `.goreleaser.yaml` と `.github/workflows/release.yml` により、`v*` タグの Push をトリガーに GitHub Releases が自動作成されます。
 
 1. `main` ブランチで `make check`・`make test-race`・`make build-cross` が通ることを確認します。
-2. タグ作成前に `cmd/anim-runner/main.go` のデフォルト `version` 変数（`-ldflags -X` 注入対象）をリリースバージョン（先頭の `v` を除いた `"X.Y.Z"` 形式）へ更新します。依存ライブラリを更新した場合は `THIRD_PARTY_NOTICES` も最新化し、`main` ブランチへ反映（コミット＆`git push origin main` または PR マージ後に最新 `main` を Pull）して CI 通過を確認します。
+2. タグ作成前に `cmd/anim-runner/main.go` のデフォルト `version` 変数（`-ldflags -X` 注入対象）をリリースバージョン（先頭の `v` を除いた `"X.Y.Z"` 形式）へ更新します。マイナーバージョンを更新する場合は `SECURITY.md` のサポート対象バージョン表もあわせて更新し、依存ライブラリを更新した場合は `THIRD_PARTY_NOTICES` も最新化したうえで `main` ブランチへ反映（コミット＆`git push origin main` または PR マージ後に最新 `main` を Pull）して CI 通過を確認します。
 3. 最新 `main` の先頭コミットに対してセマンティックバージョンの注釈付きタグを作成し、Push します（例：`vX.Y.Z` を対象バージョンに置換）：
    ```bash
    git tag -a vX.Y.Z -m "Release vX.Y.Z"

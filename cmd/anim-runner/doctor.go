@@ -423,6 +423,8 @@ func shortenDoctorHome(s, home string) string {
 	if strings.Contains(trimmed, `\`) {
 		escaped := strings.ReplaceAll(trimmed, `\`, `\\`)
 		out = replacePathPrefixTokens(out, escaped, `\/`)
+		slashed := strings.ReplaceAll(trimmed, `\`, `/`)
+		out = replacePathPrefixTokens(out, slashed, `\/`)
 	}
 	return out
 }
@@ -449,8 +451,8 @@ func replacePathPrefixTokens(s, prefix, seps string) string {
 			b.WriteByte('~')
 			start = afterIdx
 		} else {
-			b.WriteString(s[start:afterIdx])
-			start = afterIdx
+			b.WriteString(s[start : absIdx+1])
+			start = absIdx + 1
 		}
 	}
 	return b.String()
@@ -458,7 +460,7 @@ func replacePathPrefixTokens(s, prefix, seps string) string {
 
 func isPathTokenStartBoundary(b byte) bool {
 	switch b {
-	case ' ', '\t', '"', '\'', '(', '[', '=':
+	case ' ', '\t', '\r', '\n', '"', '\'', '(', '[', '=', ':':
 		return true
 	default:
 		return false

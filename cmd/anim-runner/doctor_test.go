@@ -557,6 +557,10 @@ func TestDoctor_ShortensHomeDirInConfigPathErrorsAndWarnings(t *testing.T) {
 	if !strings.Contains(out, "Path:            "+wantConfigRel) {
 		t.Errorf("expected shortened config path %q in output:\n%s", wantConfigRel, out)
 	}
+	wantWarnGif := "~" + string(filepath.Separator) + filepath.Join(".config", "anim-runner", "missing.gif")
+	if !strings.Contains(out, "valid with 1 warning(s)") || !strings.Contains(out, wantWarnGif) {
+		t.Errorf("expected shortened warning path %q in output:\n%s", wantWarnGif, out)
+	}
 
 	// Also verify invalid/missing explicit config path under homeDir does not leak username.
 	stdout.Reset()
@@ -573,8 +577,23 @@ func TestDoctor_ShortensHomeDirInConfigPathErrorsAndWarnings(t *testing.T) {
 	if resErr.Code != 1 {
 		t.Fatalf("exit code = %d, want 1", resErr.Code)
 	}
-	if strings.Contains(stdout.String(), "secret-alice-home") {
-		t.Fatalf("doctor leaked home directory username in error output:\n%s", stdout.String())
+	errOut := stdout.String()
+	if strings.Contains(errOut, "secret-alice-home") {
+		t.Fatalf("doctor leaked home directory username in error output:\n%s", errOut)
+	}
+	wantMissingRel := "~" + string(filepath.Separator) + "missing-custom.toml"
+	if !strings.Contains(errOut, "Path:            "+wantMissingRel) {
+		t.Errorf("expected shortened error path %q in output:\n%s", wantMissingRel, errOut)
+	}
+	var errorLine string
+	for _, line := range strings.Split(errOut, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "Error:") {
+			errorLine = line
+			break
+		}
+	}
+	if !strings.Contains(errorLine, wantMissingRel) {
+		t.Errorf("expected shortened path %q in Error line %q:\n%s", wantMissingRel, errorLine, errOut)
 	}
 
 	// Unit-check boundary rules (Unix, Windows, %q-escaped Windows, root, and prefix collisions).
@@ -613,6 +632,18 @@ func TestDoctor_ShortensHomeDirInConfigPathErrorsAndWarnings(t *testing.T) {
 			in:   `C:\Users\alice\config.toml`,
 			home: `C:\`,
 			want: `C:\Users\alice\config.toml`,
+		},
+		{
+			name: "windows forward-slash path",
+			in:   `default.running_gif ("C:/Users/alice/gifs/a.gif"): open C:/Users/alice/gifs/a.gif: missing`,
+			home: `C:\Users\alice\`,
+			want: `default.running_gif ("~/gifs/a.gif"): open ~/gifs/a.gif: missing`,
+		},
+		{
+			name: "multiline error message, colon boundary, and exact home match",
+			in:   "error:\n/home/alice/config.toml\npath:/home/alice/a.gif\n\"/home/alice\"",
+			home: "/home/alice",
+			want: "error:\n~/config.toml\npath:~/a.gif\n\"~\"",
 		},
 	}
 	for _, tc := range unitCases {
