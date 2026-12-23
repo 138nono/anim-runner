@@ -202,3 +202,60 @@ func TestPrebake_EmptySequenceErrors(t *testing.T) {
 		t.Fatal("Prebake(empty) = nil, want error")
 	}
 }
+
+func TestComposeLines_SanitizesControlSequencesAndNewlinesAcrossBackends(t *testing.T) {
+	malicious := "Running: git commit -m \"line1\nline2\"\x1b]52;c;evil\x07\x1b[99A\u009d0;spoof\u009c (1.0s)"
+
+	modes := []struct {
+		name  string
+		frame PrebakedFrame
+	}{
+		{
+			name: "halfblock",
+			frame: PrebakedFrame{
+				Mode:  ModeHalfBlock,
+				Lines: []string{"AAAA", "BBBB", "CCCC"},
+				Rows:  3,
+				Width: 4,
+			},
+		},
+		{
+			name: "sixel",
+			frame: PrebakedFrame{
+				Mode:   ModeSixel,
+				Escape: "\x1bP0;1;q\"1;1;8;6\x1b\\",
+				Rows:   3,
+				Width:  4,
+			},
+		},
+		{
+			name: "kitty",
+			frame: PrebakedFrame{
+				Mode:        ModeKitty,
+				Escape:      "\x1b_Ga=T,f=32,s=1,v=1,i=19991,q=2;AAAA\x1b\\",
+				FinalEscape: KittyCleanupSeq + "\x1b_Ga=T,f=32,s=1,v=1,q=2;AAAA\x1b\\",
+				Rows:        3,
+				Width:       4,
+			},
+		},
+	}
+
+	for _, tc := range modes {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, width := range []int{80, 5} {
+				for _, lines := range [][]string{
+					ComposeLines(tc.frame, malicious, width),
+					ComposeFinalLines(tc.frame, malicious, width),
+				} {
+					joined := strings.Join(lines, "|")
+					if strings.Contains(joined, "\n") || strings.Contains(joined, "52;c;evil") || strings.Contains(joined, "\x1b[99A") || strings.Contains(joined, "spoof") {
+						t.Fatalf("%s (width=%d) leaked unsanitized sequence or newline: %q", tc.name, width, joined)
+					}
+					if width == 80 && !strings.Contains(joined, `line1 line2`) {
+						t.Errorf("%s (width=80) expected normalized single-line text in %q", tc.name, joined)
+					}
+				}
+			}
+		})
+	}
+}
