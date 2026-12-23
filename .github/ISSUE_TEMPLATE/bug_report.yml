@@ -8,6 +8,8 @@ body:
         Thank you for reporting a bug! You can write in English or Japanese.
         バグのご報告ありがとうございます！日本語・英語どちらでも記入できます。
 
+        > **Security Note / セキュリティに関するお願い**: Please do **not** report security vulnerabilities in public Issues. Use [Private Vulnerability Reporting](https://github.com/138nono/anim-runner/security/advisories/new) (see `SECURITY.md`). / セキュリティ上の脆弱性は公開 Issue には記載せず、[非公開報告フォーム](https://github.com/138nono/anim-runner/security/advisories/new)（`SECURITY.md` 参照）からご報告ください。
+
   - type: textarea
     id: description
     attributes:

@@ -1,1 +1,5 @@
 blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability / セキュリティ脆弱性の報告（非公開）
+    url: https://github.com/138nono/anim-runner/security/advisories/new
+    about: Please report security vulnerabilities privately via GitHub Security Advisories instead of public Issues. / セキュリティ上の脆弱性は公開 Issue ではなくこちらから非公開でご報告ください。

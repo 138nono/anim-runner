@@ -57,7 +57,8 @@ anim-runner/
 │   │   └── config.yml              # Issue テンプレート設定
 │   ├── dependabot.yml              # Go モジュール・GitHub Actions の定期更新（Dependabot）
 │   └── workflows/
-│       ├── ci.yml                  # GitHub Actions CI（fmt / vet / test -race / lint / build / cross-build / goreleaser check）
+│       ├── ci.yml                  # GitHub Actions CI（fmt / vet / test -race / lint / govulncheck / build / cross-build / goreleaser check）
+│       ├── codeql.yml              # GitHub CodeQL 静的セキュリティ解析（Security > Code scanning 連携）
 │       └── release.yml             # タグ Push 時の GoReleaser 自動リリース（Homebrew / Scoop 連携対応）
 ├── assets/
 │   ├── LICENSE                     # 同梱 GIF アセット専用ライセンス（CC BY-NC-ND 4.0）
@@ -99,6 +100,7 @@ anim-runner/
 ├── Makefile                        # 開発用タスク定義
 ├── README.md
 ├── README.en.md                    # 英語版 README
+├── SECURITY.md                     # セキュリティポリシー・非公開脆弱性報告案内（日英併記）
 ├── THIRD_PARTY_NOTICES             # 依存ライブラリのライセンス一覧
 ├── go.mod
 └── go.sum
@@ -113,6 +115,7 @@ anim-runner/
 - ブランチ運用は **軽量 GitHub Flow** を採用しています：
   - **GitHub Issue に紐づく変更**（ドキュメント修正や軽微な修正を含む）および **機能追加・中〜大きな改修** は、トピックブランチ（`feat/...` / `fix/...` / `docs/...` 等）を作成し、Pull Request 経由で CI・レビューを通過してから `main` へマージします。
   - Issue に紐づく PR の本文には `Closes #<Issue番号>` を記載し、マージによって Issue をクローズします。
+  - **セキュリティ脆弱性修正の例外**: 悪用経路のある脆弱性の調査・修正は公開 Issue・公開ブランチ・公開 PR を作成せず、GitHub Security Advisories（Draft）の Temporary Private Fork で非公開に進めます（Temporary Private Fork では GitHub Actions が実行されないため、ローカルで `make check`・`make test-race`・`make build-cross` を必ず通過させます）。
 - コミット・PR 作成前に必ず `make check` を通し、並行処理やクロスプラットフォームに関わる変更ではあわせて `make test-race`・`make build-cross` を実行してください。
 
 ---
@@ -125,9 +128,12 @@ anim-runner/
 2. `go vet ./...`
 3. `go test -race ./...`
 4. `golangci/golangci-lint-action`（`v9.3.0`・コミット SHA ピン留め、`version: v2.16.0`）による静的解析
-5. `go build ./...`
-6. 残り 5 ターゲット（`linux/arm64`、`darwin`/`windows` の `amd64`/`arm64`）向けクロスコンパイル検証
-7. `goreleaser/goreleaser-action` による `.goreleaser.yaml` の構文・スキーマ検証（`goreleaser check`）
+5. `govulncheck`（`golang.org/x/vuln/cmd/govulncheck@v1.11.0`）による標準ライブラリ・依存モジュールの既知脆弱性検査
+6. `go build ./...`
+7. 残り 5 ターゲット（`linux/arm64`、`darwin`/`windows` の `amd64`/`arm64`）向けクロスコンパイル検証
+8. `goreleaser/goreleaser-action` による `.goreleaser.yaml` の構文・スキーマ検証（`goreleaser check`）
+
+あわせて `.github/workflows/codeql.yml` により、`main` への Push・PR および週次スケジュールで GitHub CodeQL（Go）解析が実行され、結果はリポジトリの `Security > Code scanning` タブへ非公開で集約されます。
 
 ---
 
@@ -136,7 +142,7 @@ anim-runner/
 `.goreleaser.yaml` と `.github/workflows/release.yml` により、`v*` タグの Push をトリガーに GitHub Releases が自動作成されます。
 
 1. `main` ブランチで `make check`・`make test-race`・`make build-cross` が通ることを確認します。
-2. タグ作成前に `cmd/anim-runner/main.go` のデフォルト `version` 変数（`-ldflags -X` 注入対象）をリリースバージョン（先頭の `v` を除いた `"X.Y.Z"` 形式）へ更新します。依存ライブラリを更新した場合は `THIRD_PARTY_NOTICES` も最新化し、`main` ブランチへ反映（コミット＆`git push origin main` または PR マージ後に最新 `main` を Pull）して CI 通過を確認します。
+2. タグ作成前に `cmd/anim-runner/main.go` のデフォルト `version` 変数（`-ldflags -X` 注入対象）をリリースバージョン（先頭の `v` を除いた `"X.Y.Z"` 形式）へ更新します。マイナーバージョンを更新する場合は `SECURITY.md` のサポート対象バージョン表もあわせて更新し、依存ライブラリを更新した場合は `THIRD_PARTY_NOTICES` も最新化したうえで `main` ブランチへ反映（コミット＆`git push origin main` または PR マージ後に最新 `main` を Pull）して CI 通過を確認します。
 3. 最新 `main` の先頭コミットに対してセマンティックバージョンの注釈付きタグを作成し、Push します（例：`vX.Y.Z` を対象バージョンに置換）：
    ```bash
    git tag -a vX.Y.Z -m "Release vX.Y.Z"
@@ -162,6 +168,7 @@ anim-runner/
 
 ## 7. 関連ドキュメント
 
+- [セキュリティポリシー (`SECURITY.md`)](../SECURITY.md)
 - [コントリビューションガイド (`CONTRIBUTING.md`)](../CONTRIBUTING.md)
 - [要件定義・設計仕様書 (`docs/architecture/specification.md`)](architecture/specification.md)
 - [設計・テスト・Git 運用ルール (`AGENTS.md`)](../AGENTS.md)
