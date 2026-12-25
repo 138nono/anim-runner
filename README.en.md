@@ -187,6 +187,7 @@ make check      # Run gofmt / go vet / test / golangci-lint
 For contributing rules, tooling requirements, repository layout, CI, and release steps, see:
 
 - [Contributing Guide (`CONTRIBUTING.md`)](CONTRIBUTING.md)
+- [Security Policy (`SECURITY.md`)](SECURITY.md)
 - [Development Guide (`docs/development.md`)](docs/development.md) (Japanese)
 - [Architecture Specification (`docs/architecture/specification.md`)](docs/architecture/specification.md) (Japanese)
 

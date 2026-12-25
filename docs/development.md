@@ -76,13 +76,13 @@ anim-runner/
 │       ├── signal_windows.go       # Windows 向けプレビュー端末リサイズ監視
 │       └── signal_other.go         # その他プラットフォーム向けスタブ実装
 ├── internal/
-│   ├── animation/                  # GIF デコード・Disposal 合成・リサイズ
-│   ├── config/                     # XDG 準拠 config.toml ロード・コマンド/サブコマンドマッチング
+│   ├── animation/                  # GIF デコード・入力境界/Bomb 検証・Disposal 合成・リサイズ
+│   ├── config/                     # XDG 準拠 config.toml ロード・入力境界検証・コマンド/サブコマンドマッチング
 │   ├── renderer/                   # マルチレンダラー（halfblock / sixel / kitty）プリベイク・レイアウト
 │   ├── runner/                     # Managed Mode（Unix PTY / Windows ConPTY）と Passthrough Mode の実行・シグナル制御
 │   ├── shell/                      # bash / zsh / PowerShell 透過シェルフック生成
-│   ├── state/                      # 実行ステート・表示時間管理・ログキーワード検知（LogMatcher）
-│   └── terminal/                   # TTY 判定・下部固定描画領域（FooterRegion）・オプトイン通知・端末復旧ガード
+│   ├── state/                      # 実行ステート・表示時間管理・ステータステキスト無害化・ログキーワード検知（LogMatcher）
+│   └── terminal/                   # TTY 判定・DA1 端末問い合わせ・下部固定描画領域（FooterRegion）・オプトイン通知・端末復旧ガード
 ├── docs/
 │   ├── architecture/
 │   │   └── specification.md        # 要件定義・設計仕様書（v2.2）

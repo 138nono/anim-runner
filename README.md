@@ -187,6 +187,7 @@ make check      # gofmt / go vet / test / golangci-lint を一括実行
 コントリビューション手順・必要なツール・ディレクトリ構成・CI・リリース手順などの詳細は以下を参照してください。
 
 - [コントリビューションガイド (`CONTRIBUTING.md`)](CONTRIBUTING.md)
+- [セキュリティポリシー (`SECURITY.md`)](SECURITY.md)
 - [開発ガイド (`docs/development.md`)](docs/development.md)
 - [要件定義・設計仕様書 (`docs/architecture/specification.md`)](docs/architecture/specification.md)
 

@@ -6,7 +6,7 @@ tags:
   - golang
   - cli
   - spec
-status: 全バックログ実装済み（Phase 6）
+status: 全バックログ実装済み（Phase 6 / v0.4.1 反映済み）
 ---
 
 # anim-runner 要件定義・基本仕様書 (v2.2)
@@ -26,6 +26,9 @@ status: 全バックログ実装済み（Phase 6）
    * シェル関数フック（`eval "$(anim-runner init zsh/bash)"`、`anim-runner init powershell | Out-String | Invoke-Expression` 等）により、普段通り `go build` 等の標準コマンドを打つだけで透過的に発火する。
 2. **単発実行モード（明示的利用）**
    * `anim-runner [flags] -- <command> [args...]` の形式で任意のコマンドをラップして実行できる。
+3. **補助サブコマンド（確認・診断）**
+   * `anim-runner preview [flags]`: コマンド実行を伴わずに、同梱デフォルト GIF・指定 GIF（`--gif`）・設定ファイル（`--config`）の各ステートおよびレンダラーでの描画をプレビューする。
+   * `anim-runner doctor [--config <path>] [--no-probe]`: 現在の端末環境（TTY 判定・端末サイズ・セルピクセル寸法・主要環境変数）、自動判定されるレンダラー（DA1 問い合わせ結果およびフォールバック理由・高精細化のヒント）と通知プロトコル、`config.toml` の解決パスおよび妥当性を診断表示する。公開 Issue への貼り付け時に機密情報や OS ユーザー名が露出しないよう、接続情報等を含む環境変数のマスク（`(set; redacted)`）および設定パス・警告メッセージ内のホームディレクトリ短縮（`~`）を行う。
 
 ### 2.2 対象コマンドとGIFの割り当て管理
 * 設定ファイル（例: `~/.config/anim-runner/config.toml`）にて、対象コマンドおよびサブコマンド（例: `go build`, `go test`, `docker build`）を定義する。
@@ -97,7 +100,7 @@ $ go test -v ./...
    * Windows ネイティブビルドでは、Windows ConPTY API（`CreatePseudoConsole` / `ResizePseudoConsole` / `ClosePseudoConsole`）とコンソール VT/入力モードガード（`ENABLE_VIRTUAL_TERMINAL_PROCESSING` / `ENABLE_PROCESSED_INPUT` 維持）、ConPTY 出力正規化フィルター（初期画面消去・タイトル変更・カーソル表示切替を除去しつつ SGR カラーや進捗上書きを維持）、ウィンドウサイズ監視、`Ctrl+C`（`0x03` 転送および 2 回目・キャンセル時の Job Object 終了）により Managed Mode を実現する。ConPTY または VT 出力が利用できない環境では安全に Passthrough Mode へフォールバックする。
    * Renderer 側の初期化・描画でエラーが発生した場合は子プロセスの実行を妨げず、Passthrough Mode へフォールバックまたは描画のみ停止して実行を継続する。
 2. **Passthrough Mode（素通し実行）**
-   * 非 TTY 環境（標準入力・標準出力・標準エラーのいずれかがパイプ・リダイレクトされている場合、CI 環境、エディタ裏実行等）、`TERM=dumb`、対話型コマンド・標準入力待ち受けコマンド、または明示的な無効化フラグ指定時に選択する。
+   * 非 TTY 環境（標準入力・標準出力・標準エラーのいずれかがパイプ・リダイレクトされている場合、CI 環境、エディタ裏実行等）、`TERM=dumb`、対話型コマンド・標準入力待ち受けコマンド、または明示的な無効化指定（`--no-anim` フラグ、`ANIM_RUNNER_DISABLE=1` 環境変数、設定の `passthrough = true` 等）時に選択する。
    * アニメーション描画・PTY 制御を一切行わず、`os/exec` で標準入出力（`Stdin` / `Stdout` / `Stderr`）をそのまま接続して実行する。
 
 > **運用上の補足（Managed Mode / サブコマンド判定）**:
@@ -114,6 +117,10 @@ $ go test -v ./...
    * パイプ処理（`| grep` 等）、リダイレクト（`>`）、CI環境、エディタ拡張機能（VS Codeの `gopls` 等）によるバックグラウンド実行時は、TTY判定によりアニメーション処理を一切スキップし、即座に本物のコマンドを実行する。
 3. **ターミナル状態の絶対復旧**
    * `SIGINT` (Ctrl+C) や `SIGTERM` による強制中断時を含め、非表示にしたカーソル（`\x1b[?25h`）や変更したANSIカラー属性（`\x1b[0m`）を確実にリセットしてから終了する。
+4. **入力境界防御と端末出力サニタイズ（Hardening）**
+   * カスタム GIF および `config.toml` の読み込み時は非ブロッキングオープン（Unix `O_NONBLOCK`）と開いたファイル記述子に対する通常ファイル検証を行い、ディレクトリや FIFO・デバイス等の特殊ファイル指定によるハングおよび TOCTOU を防止する。
+   * GIF デコード時にファイルサイズ上限（32 MiB）、キャンバス・フレーム最大寸法（4096 px）、最大フレーム数（1000）、累積生フレームピクセル上限（64M px）、および合成キャンバス総ピクセル上限（128M px）を設け、GIF Decompression Bomb によるメモリ・CPU 枯渇を防ぐ。同様に `config.toml` にはサイズ上限（256 KiB）と TOML ネスト深さ上限（64 段）を設ける。
+   * フッターのステータステキスト（コマンド表示名・`log_rules` ラベル等）および OSC 通知ペイロードでは、7-bit ESC / 8-bit C1 エスケープシーケンス、制御文字、Unicode BiDi 制御文字、不正 UTF-8 バイトを単一パスで除去し、改行・タブを単一空白へ正規化することで、端末エスケープシーケンス注入およびフッターの行追跡崩れを防止する。
 
 ---
 
@@ -130,13 +137,13 @@ $ go test -v ./...
 
 | カテゴリ | 採用技術・仕様 | 備考・選定理由 |
 | :--- | :--- | :--- |
-| **言語・ランタイム** | Go 1.27+（`go.mod` 準拠） | シングルバイナリ配布、ゴルーチンによる非同期I/O・描画ループ制御に最適。 |
-| **CLIフラグ解析** | 標準 `flag` パッケージ | 外部依存を増やさず、`init` や `--` セパレータの解析を軽量・高速に処理する。 |
+| **言語・ランタイム** | Go 1.27+（`go.mod` 準拠、現在 `1.27.5`） | シングルバイナリ配布、ゴルーチンによる非同期I/O・描画ループ制御に最適。 |
+| **CLIフラグ解析** | 標準 `flag` パッケージ | 外部依存を増やさず、`init` / `preview` / `doctor` や `--` セパレータの解析を軽量・高速に処理する。 |
 | **設定フォーマット** | TOML (`config.toml`) | 視認性が高く、コマンド別・ステート別の階層構造を直感的に記述できる。 |
 | **設定配置規約** | XDG Base Directory 準拠 | デフォルトパスは `~/.config/anim-runner/config.toml`（`$XDG_CONFIG_HOME` 優先）。 |
-| **静的解析 / Linter** | `golangci-lint` | GitHub Actions で PR / Push 時に自動チェックを実行。 |
-| **ビルド・リリース** | GoReleaser + GitHub Actions | タグPushをトリガーにクロスコンパイル（Linux / macOS / Windows）とリリース作成を自動化。 |
-| **インストール導線** | `go install` / GitHub Releases | `go install github.com/138nono/anim-runner/cmd/anim-runner@latest` で即時導入可能にする。 |
+| **静的解析 / 脆弱性検査** | `golangci-lint` / `govulncheck` / CodeQL | GitHub Actions で PR / Push 時に静的解析・既知脆弱性検査・CodeQL セキュリティ解析を自動実行（Dependabot で依存を週次更新）。 |
+| **ビルド・リリース** | GoReleaser (v2) + GitHub Actions | タグPushをトリガーに 6 ターゲット（Linux / macOS / Windows × `amd64` / `arm64`）のクロスコンパイル（`-trimpath -mod=readonly`）とリリース作成・パッケージマニフェスト更新を自動化。 |
+| **インストール導線** | Homebrew / Scoop / `go install` / GitHub Releases | `brew install --cask 138nono/tap/anim-runner`、`scoop install 138nono/anim-runner`、`go install github.com/138nono/anim-runner/cmd/anim-runner@latest`、およびリリースアーカイブ配布に対応。 |
 
 ### 7.2 採用ライブラリとライセンス一覧
 
@@ -160,9 +167,9 @@ TUIフレームワークは使用せず、ANSIエスケープシーケンスの�
   * リポジトリ直下に `LICENSE` ファイルを配置する。
 * **サードパーティライセンス表記**:
   * `google/go-licenses` 等を用い、依存ライブラリのライセンス一覧（`THIRD_PARTY_NOTICES`）をリリースアーカイブに同梱する。
-* **同梱アセット（デフォルトGIF）のライセンス・権利管理**:
-  * `//go:embed` でバイナリに同梱するデフォルトGIF（`assets/default_*.gif`）は、ソースコードとは分離して **CC BY-NC-ND 4.0**（非営利・改変禁止）として管理し、`assets/LICENSE` を配置する（リリースアーカイブにも同梱する）。
-  * 同梱デフォルトGIFは作者のペットをモチーフに AI 生成ツールを用いて作成したオリジナルアセットであり、ルートの MIT License は適用されない。CC BY-NC-ND 4.0 に基づき商用利用・改変物の配布・クレジットなし再配布を禁止とし（GIF 単体抜き出しの自粛は非拘束のお願いとして記載）、純粋な MIT License でフォーク・商用再配布する場合はビルド前に `assets/` 配下の 4 つの GIF ファイルを同名の別ファイルへ差し替える（または削除のうえ `assets/embed.go` を修正する）とともに `assets/LICENSE` を削除する旨を README および `assets/LICENSE` に明記する。
+* **同梱アセット（デフォルトGIF）およびデモGIFのライセンス・権利管理**:
+  * `//go:embed` でバイナリに同梱するデフォルトGIF（`assets/default_*.gif`）およびそれを収録した README 用デモGIF（`docs/assets/demo.gif`）は、ソースコードとは分離して **CC BY-NC-ND 4.0**（非営利・改変禁止）として管理し、`assets/LICENSE` を配置する（リリースアーカイブにも同梱する）。
+  * 同梱デフォルトGIFは作者のペットをモチーフに AI 生成ツールを用いて作成したオリジナルアセットであり、ルートの MIT License は適用されない。CC BY-NC-ND 4.0 に基づき商用利用・改変物の配布・クレジットなし再配布を禁止とし（GIF 単体抜き出しの自粛は非拘束のお願いとして記載）、純粋な MIT License でフォーク・商用再配布する場合はビルド前に `assets/` 配下の 4 つの GIF ファイルを同名の別ファイルへ差し替える（または削除のうえ `assets/embed.go` を修正する）とともに `docs/assets/demo.gif` と `assets/LICENSE` を削除する旨を README・`CONTRIBUTING.md`・`assets/LICENSE` に明記する。
 
 ---
 
@@ -172,42 +179,58 @@ TUIフレームワークは使用せず、ANSIエスケープシーケンスの�
 
 ```text
 anim-runner/
+├── .github/
+│   ├── ISSUE_TEMPLATE/
+│   │   ├── bug_report.yml          # バグ報告テンプレート（日英併記）
+│   │   ├── feature_request.yml     # 機能要望テンプレート（日英併記）
+│   │   └── config.yml              # Issue テンプレート設定（非公開脆弱性報告導線を含む）
+│   ├── dependabot.yml              # Go モジュール・GitHub Actions の定期更新（Dependabot）
+│   └── workflows/
+│       ├── ci.yml                  # GitHub Actions CI（fmt / vet / test -race / lint / govulncheck / build / cross-build / goreleaser check）
+│       ├── codeql.yml              # GitHub CodeQL 静的セキュリティ解析
+│       └── release.yml             # タグ Push 時の GoReleaser 自動リリース（Homebrew / Scoop 連携対応）
+├── assets/
+│   ├── LICENSE                     # 同梱 GIF アセット専用ライセンス（CC BY-NC-ND 4.0）
+│   ├── embed.go                    # //go:embed によるデフォルト GIF のバイナリ同梱
+│   ├── default_running.gif         # デフォルト GIF（実行中）
+│   ├── default_long_running.gif    # デフォルト GIF（長時間実行中）
+│   ├── default_success.gif         # デフォルト GIF（成功時）
+│   └── default_failure.gif         # デフォルト GIF（失敗時）
 ├── cmd/
 │   └── anim-runner/
-│       ├── main.go               # エントリポイント、標準flag解析、モード分岐、ExitCode返却
-│       ├── preview.go            # `anim-runner preview` サブコマンド
-│       ├── signal_unix.go        # Unix 向けシグナル再送出・プレビュー端末監視
-│       ├── signal_windows.go     # Windows 向けプレビュー端末リサイズ監視
-│       └── signal_other.go       # その他プラットフォーム向けスタブ実装
-├── assets/
-│   ├── LICENSE                   # 同梱 GIF アセット専用ライセンス（CC BY-NC-ND 4.0）
-│   ├── embed.go                  # //go:embed によるデフォルトGIFのバイナリ同梱
-│   ├── default_running.gif       # デフォルトGIF（実行中）
-│   ├── default_long_running.gif  # デフォルトGIF（長時間実行中）
-│   ├── default_success.gif       # デフォルトGIF（成功時）
-│   └── default_failure.gif       # デフォルトGIF（失敗時）
+│       ├── main.go                 # エントリポイント、標準 flag 解析、モード分岐、ExitCode 返却
+│       ├── doctor.go               # `anim-runner doctor` サブコマンド（端末・レンダラー・通知・設定診断）
+│       ├── preview.go              # `anim-runner preview` サブコマンド
+│       ├── signal_unix.go          # Unix 向けシグナル再送出・プレビュー端末監視
+│       ├── signal_windows.go       # Windows 向けプレビュー端末リサイズ監視
+│       └── signal_other.go         # その他プラットフォーム向けスタブ実装
 ├── internal/
-│   ├── state/                    # ステート定義・表示時間管理・ログキーワード検知（LogMatcher）
-│   ├── animation/                # GIFデコード、Disposal合成、リサイズ
-│   ├── renderer/                 # マルチプロトコル（halfblock / sixel / kitty）プリベイク・ステータス合成
-│   ├── terminal/                 # TTY判定、端末サイズ取得、下部固定描画領域、オプトイン通知、端末復旧ガード
-│   ├── runner/                   # Managed Mode（Unix PTY / Windows ConPTY）と Passthrough Mode の実行・シグナル・ExitCode制御
-│   ├── config/                   # config.toml のロード、コマンド/サブコマンドマッチング
-│   └── shell/                    # `anim-runner init bash/zsh/powershell` シェルフック生成
+│   ├── animation/                  # GIF デコード・入力境界/Bomb 検証・Disposal 合成・リサイズ
+│   ├── config/                     # XDG 準拠 config.toml ロード・入力境界検証・コマンド/サブコマンドマッチング
+│   ├── renderer/                   # マルチプロトコル（halfblock / sixel / kitty）プリベイク・ステータス合成
+│   ├── runner/                     # Managed Mode（Unix PTY / Windows ConPTY）と Passthrough Mode の実行・シグナル・ExitCode 制御
+│   ├── shell/                      # `anim-runner init bash/zsh/powershell` シェルフック生成
+│   ├── state/                      # ステート定義・表示時間管理・ステータステキスト無害化・ログキーワード検知（LogMatcher）
+│   └── terminal/                   # TTY 判定・DA1 端末問い合わせ・下部固定描画領域・オプトイン通知・端末復旧ガード
 ├── docs/
 │   ├── architecture/
-│   │   └── specification.md
-│   ├── config.example.toml
-│   └── development.md
-├── .github/workflows/
-│   ├── ci.yml
-│   └── release.yml
-├── .goreleaser.yaml
-├── AGENTS.md
-├── LICENSE
-├── Makefile
+│   │   └── specification.md        # 要件定義・設計仕様書（本ファイル）
+│   ├── assets/
+│   │   └── demo.gif                # README 用動作デモ GIF（CC BY-NC-ND 4.0）
+│   ├── config.example.toml         # config.toml の設定テンプレート
+│   └── development.md              # 開発ガイド
+├── .gitattributes                  # 改行コード（LF）統一設定
+├── .gitignore                      # Git 除外設定
+├── .golangci.yml                   # golangci-lint (v2) 設定
+├── .goreleaser.yaml                # クロスコンパイル・リリースアーカイブ設定（GoReleaser v2）
+├── AGENTS.md                       # 設計・テスト・Git 運用ルール
+├── CONTRIBUTING.md                 # コントリビューションガイド（日英併記）
+├── LICENSE                         # MIT License（ソースコード）
+├── Makefile                        # 開発用タスク定義
 ├── README.md
-├── THIRD_PARTY_NOTICES
+├── README.en.md                    # 英語版 README
+├── SECURITY.md                     # セキュリティポリシー・非公開脆弱性報告案内（日英併記）
+├── THIRD_PARTY_NOTICES             # 依存ライブラリのライセンス一覧
 ├── go.mod
 └── go.sum
 ```
